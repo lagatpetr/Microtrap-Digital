@@ -7,7 +7,7 @@ from sqlalchemy import func, select
 from werkzeug.exceptions import HTTPException
 
 from models import WaterTest, database, env_flag, init_db
-from routes import auth, camera, research, training
+from routes import auth, camera, recovery, research, training
 
 
 def create_app(config=None):
@@ -16,6 +16,9 @@ def create_app(config=None):
     app.config.from_mapping(
         SECRET_KEY=os.getenv("SECRET_KEY") or secrets.token_hex(32),
         DATABASE_URL=os.getenv("DATABASE_URL", ""),
+        PUBLIC_BASE_URL=os.getenv("PUBLIC_BASE_URL") or os.getenv("RENDER_EXTERNAL_URL", ""),
+        RESEND_API_KEY=os.getenv("RESEND_API_KEY", ""),
+        PASSWORD_RESET_FROM=os.getenv("PASSWORD_RESET_FROM", ""),
         PROTOTYPE_DEVICE_API=env_flag("PROTOTYPE_DEVICE_API", "1"),
         REQUIRE_PERSISTENT_RESEARCH=on_render,
         SESSION_COOKIE_SECURE=env_flag("SESSION_COOKIE_SECURE", "1" if on_render else "0"),
@@ -27,7 +30,8 @@ def create_app(config=None):
         app.config.update(config)
     init_db(app)
     camera.init_preview(app)
-    for blueprint in (auth.bp, camera.bp, research.bp, training.bp):
+    auth.bp.cli.add_command(recovery.provision_technician)
+    for blueprint in (auth.bp, camera.bp, recovery.bp, research.bp, training.bp):
         app.register_blueprint(blueprint)
     app.jinja_env.globals.update(csrf_token=auth.csrf_token, registration_available=auth.registration_available)
     app.add_template_filter(camera.timestamp, "iso_timestamp")
@@ -61,6 +65,7 @@ def create_app(config=None):
             response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "SAMEORIGIN"
+        response.headers["Referrer-Policy"] = "no-referrer" if request.endpoint == "recovery.reset_password" else "same-origin"
         return response
 
     @app.errorhandler(HTTPException)

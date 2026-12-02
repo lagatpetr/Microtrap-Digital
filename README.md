@@ -19,6 +19,12 @@ Open `http://localhost:8000`. The CLI creates the first technician account and p
 
 Researchers select **Create account**, then enter their Machine ID under **Settings → Request machine access**. The technician signs in and opens **User Management** to approve the request for an assigned machine. Public sign-up always creates a researcher account. Technicians can also manage training datasets and register evaluated model candidates. The public dashboard displays camera connectivity. Camera controls, images, reports and research records require an approved machine assignment.
 
+To provision a technician who can manage all current and future cameras, set `PUBLIC_BASE_URL` to the application's HTTPS origin and run the following against the target database. Share the one-time link privately with the account owner. The link expires in one hour.
+
+```sh
+flask --app app auth provision-technician USERNAME --recovery-email OWNER_EMAIL --machine MT-001
+```
+
 1. Register a water test as a draft or complete it after entering the sample details. Drafts receive a permanent sample ID.
 2. From the test record, open **Capture evidence**. The camera page preselects that machine and sample.
 3. Start the preview, adjust the flashlight, and capture a photograph. Check **Camera responses** for confirmation.
@@ -32,11 +38,16 @@ Use the existing `microtrap-digital` web service and its repository. The build a
 | --- | --- |
 | `DATABASE_URL` | PostgreSQL connection string for durable cloud storage. `postgres://`, `postgresql://` and `postgresql+psycopg://` URLs work with Psycopg 3. Locally the default is `instance/microtrap.sqlite3`. |
 | `SECRET_KEY` | Stable random secret for signed sessions. Set this on Render and keep it out of source control. The app generates a temporary process secret if unset. |
+| `PUBLIC_BASE_URL` | HTTPS origin used in password setup and reset links. Defaults to the Render service's external URL. |
+| `RESEND_API_KEY` | Resend API key for password reset email. Store it as a secret. |
+| `PASSWORD_RESET_FROM` | Sender address authorized by Resend. |
 | `PROTOTYPE_DEVICE_API` | Enabled by default for Machine ID-only firmware. Set to `0` to disable the prototype device endpoints. |
 | `SESSION_COOKIE_SECURE` | Defaults to enabled on Render and disabled for local HTTP. Set to `1` for other HTTPS deployments. |
 | `PORT` | HTTP port. Render provides this variable. The local default is 8000. |
 
 Create the first technician against the target database using the CLI on a trusted machine with database access. On Render, set a persistent database URL to enable account registration. The app creates missing tables at startup, including the machine access request table. Take a database backup before deploying future schema changes. The previous connectivity prototype kept only device state in memory. An existing camera reappears on its next heartbeat.
+
+With email configured, **Forgot password** sends a one-time link to the recovery email saved for the entered username. Links expire after 30 minutes. Resetting the password signs the account out of existing sessions. [Resend email API](https://resend.com/docs/api-reference/emails/send-email)
 
 PostgreSQL stores original evidence JPEGs, generated PDFs, uploaded training images, and their metadata. This keeps records and files together across Render restarts and backups. Storage use grows with every original, training upload, and report version. Include those files when sizing and backing up the database. Preview uses a bounded in-memory cache with one frame per active machine. The app discards preview frames after nine seconds and never adds them to a report. If the cloud storage allocation is limited, use it with a small prototype workload.
 

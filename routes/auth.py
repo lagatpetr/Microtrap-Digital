@@ -1,6 +1,7 @@
 import re
 import secrets
 from functools import wraps
+from hashlib import sha256
 from time import time
 
 import click
@@ -9,7 +10,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from models import AccessRequest, Assignment, User, database
+from models import AccessRequest, Assignment, Device, GlobalMachineAccess, User, database
 
 bp = Blueprint("auth", __name__)
 MACHINE_PATTERN = re.compile(r"[A-Z0-9_-]{1,32}")
@@ -39,10 +40,20 @@ def verify_csrf():
 def load_user():
     g.user = None
     g.machines = set()
+    g.global_machine_access = False
     if username := session.get("username"):
         with database() as db:
-            g.user = db.get(User, username)
-            if g.user:
+            user = db.get(User, username)
+            if not user or session.get("credential") != credential_version(user):
+                session.clear()
+                return
+            g.user = user
+            g.global_machine_access = (user.role == "technician"
+                                       and db.get(GlobalMachineAccess, username) is not None)
+            if g.global_machine_access:
+                g.machines = set(db.scalars(select(Assignment.machine_id)
+                                            .union(select(Device.machine_id).where(Device.role == "camera"))))
+            else:
                 g.machines = set(db.scalars(select(Assignment.machine_id)
                                             .where(Assignment.username == username)))
 
@@ -69,9 +80,14 @@ def registration_available():
     return bool(current_app.config["DATABASE_URL"] or not current_app.config["REQUIRE_PERSISTENT_RESEARCH"])
 
 
-def start_session(username):
+def credential_version(user):
+    return sha256(user.password_hash.encode()).hexdigest()
+
+
+def start_session(user):
     session.clear()
-    session["username"] = username
+    session["username"] = user.username
+    session["credential"] = credential_version(user)
     session.permanent = True
 
 
@@ -87,7 +103,7 @@ def login():
             user = db.get(User, username)
         password_hash = user.password_hash if user else DUMMY_PASSWORD
         if len(password) <= 256 and check_password_hash(password_hash, password) and user:
-            start_session(user.username)
+            start_session(user)
             return redirect(url_for("home"))
         return render_template("login.html", error="Check your username and password."), 401
     return render_template("login.html")
@@ -111,11 +127,12 @@ def register():
     if password != request.form.get("confirm_password"):
         return render_template("register.html", username=username, error="The passwords don't match."), 422
     try:
+        user = User(username=username, role="researcher", password_hash=generate_password_hash(password))
         with database() as db:
-            db.add(User(username=username, role="researcher", password_hash=generate_password_hash(password)))
+            db.add(user)
     except IntegrityError:
         return render_template("register.html", username=username, error="This username is already in use."), 409
-    start_session(username)
+    start_session(user)
     return redirect(url_for("auth.settings"))
 
 
@@ -143,6 +160,13 @@ def request_access():
             with database() as db:
                 managed = db.scalar(select(Assignment.username).join(User, User.username == Assignment.username)
                                     .where(Assignment.machine_id == machine, User.role == "technician").limit(1))
+                known_machine = (managed or db.get(Device, (machine, "camera"))
+                                 or db.scalar(select(Assignment.machine_id)
+                                              .where(Assignment.machine_id == machine).limit(1)))
+                if not managed and known_machine:
+                    managed = db.scalar(select(GlobalMachineAccess.username)
+                                        .join(User, User.username == GlobalMachineAccess.username)
+                                        .where(User.role == "technician").limit(1))
                 if not managed:
                     flash("This machine has no technician who can approve access. Check the ID with your technician.", "error")
                     return redirect(url_for("auth.settings"))

@@ -214,6 +214,57 @@ class CameraResearchWorkflow(unittest.TestCase):
         self.assertNotIn(b"Create account", self.client.get("/").data)
         self.assertEqual(self.client.get("/register").status_code, 503)
 
+    def test_global_technician_setup_and_password_recovery(self):
+        self.app.config.update(PUBLIC_BASE_URL="https://workspace.example.org", RESEND_API_KEY="test-key",
+                               PASSWORD_RESET_FROM="Research Lab <recovery@example.org>")
+        result = self.app.test_cli_runner().invoke(args=[
+            "auth", "provision-technician", "globaltech", "--machine", "MT-001",
+            "--recovery-email", "owner@example.org",
+        ])
+        self.assertEqual(result.exit_code, 0, result.output or result.exception)
+        prefix = "https://workspace.example.org/reset-password#"
+        self.assertTrue(result.output.startswith(prefix))
+        token = result.output.strip().removeprefix(prefix)
+        browser = self.app.test_client()
+        self.assertEqual(browser.get("/reset-password").headers["Referrer-Policy"], "no-referrer")
+        with browser.session_transaction() as session:
+            csrf = session["csrf"]
+        form = dict(csrf=csrf, token=token, password="test-passphrase", confirm_password="test-passphrase")
+        self.assertEqual(browser.post("/reset-password", data={**form, "password": "short"}).status_code, 422)
+        self.assertEqual(browser.post("/reset-password", data=form).status_code, 302)
+        self.login("globaltech", browser)
+        self.assertIn(b"All machines", browser.get("/settings").data)
+        self.assertEqual(browser.get("/api/cameras/MT-001/state").status_code, 200)
+        self.assertEqual(browser.get("/api/cameras/MT-002/state").status_code, 200)
+        self.assertEqual(browser.get("/api/cameras/MT-NEW/state").status_code, 404)
+        self.board.post("/api/heartbeat", json={"machine_id": "MT-NEW", "camera_ready": True})
+        self.assertEqual(browser.get("/api/cameras/MT-NEW/state").status_code, 200)
+        self.csrf = self.login()
+        self.assertEqual(self.client.get("/api/cameras/MT-NEW/state").status_code, 404)
+        self.client.post("/settings/machine-access", data=dict(csrf=self.csrf, machine_id="MT-NEW"))
+        self.assertIn(b"MT-NEW", browser.get("/admin/users").data)
+
+        recovery = self.app.test_client()
+        recovery.get("/forgot-password")
+        with recovery.session_transaction() as session:
+            recover_csrf = session["csrf"]
+        with patch("routes.recovery.send_reset_email") as send:
+            for username in ("unknown", "globaltech", "globaltech"):
+                response = recovery.post("/forgot-password", data=dict(csrf=recover_csrf, username=username))
+                self.assertIn(b"If this account has a recovery email", response.data)
+            send.assert_called_once()
+            recipient, link = send.call_args.args
+            self.assertEqual(recipient, "owner@example.org")
+            self.assertTrue(link.startswith(prefix))
+        new_password = "a new private passphrase"
+        form.update(csrf=recover_csrf, password=new_password, confirm_password=new_password)
+        self.assertEqual(recovery.post("/reset-password", data=form).status_code, 400)
+        form["token"] = link.removeprefix(prefix)
+        with patch("routes.recovery.time", return_value=time.time() + 1801):
+            self.assertEqual(recovery.post("/reset-password", data=form).status_code, 400)
+        self.assertEqual(recovery.post("/reset-password", data=form).status_code, 302)
+        self.assertEqual(browser.get("/admin/users").headers["Location"], "/login")
+
     def test_preview_starts_expires_and_stops(self):
         self.csrf = self.login()
         self.heartbeat()

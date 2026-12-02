@@ -11,6 +11,7 @@
         <label>Password<input type="password" name="password" autocomplete="current-password" required maxlength="256"></label>
         <button>Sign in</button>
     </form>
+    <p class="spaced"><a href="{{ url_for('recovery.forgot_password') }}">Forgot password?</a></p>
     {% if registration_available() %}<p class="spaced">New to Microtrap Digital? <a href="{{ url_for('auth.register') }}">Create an account</a>.</p>{% endif %}
 </section>
 {% endblock %}

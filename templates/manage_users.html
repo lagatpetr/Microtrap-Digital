@@ -1,7 +1,7 @@
 {% extends 'base.html' %}
 {% block title %}User Management{% endblock %}
 {% block content %}
-<div class="page-heading"><div><h1>User management</h1><p>Manage researcher access to your assigned machines.</p></div></div>
+<div class="page-heading"><div><h1>User management</h1><p>Manage researcher access to {{ 'all machines' if g.global_machine_access else 'your assigned machines' }}.</p></div></div>
 <section class="card">
     <h2>Pending access requests</h2>
     <ul class="records">

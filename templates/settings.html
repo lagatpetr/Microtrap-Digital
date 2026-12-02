@@ -7,7 +7,11 @@
     <dl class="details">
         <div><dt>Username</dt><dd>{{ g.user.username }}</dd></div>
         <div><dt>Role</dt><dd>{{ g.user.role|capitalize }}</dd></div>
+        {% if g.global_machine_access %}
+        <div><dt>Machine access</dt><dd>All machines</dd></div>
+        {% else %}
         <div><dt>Assigned machines</dt><dd>{{ g.machines|sort|join(', ') or 'None' }}</dd></div>
+        {% endif %}
         <div><dt>AI detection</dt><dd>Unconfigured</dd></div>
     </dl>
 </section>

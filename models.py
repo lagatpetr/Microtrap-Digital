@@ -18,6 +18,20 @@ class User(Base):
     role: Mapped[str]
 
 
+class GlobalMachineAccess(Base):
+    __tablename__ = "global_machine_access"
+    username: Mapped[str] = mapped_column(ForeignKey("users.username"), primary_key=True)
+
+
+class AccountRecovery(Base):
+    __tablename__ = "account_recovery"
+    username: Mapped[str] = mapped_column(ForeignKey("users.username"), primary_key=True)
+    email: Mapped[str] = mapped_column(String(254))
+    token_digest: Mapped[str | None] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[float]
+    last_requested_at: Mapped[float]
+
+
 class Assignment(Base):
     __tablename__ = "assignments"
     username: Mapped[str] = mapped_column(ForeignKey("users.username"), primary_key=True)
