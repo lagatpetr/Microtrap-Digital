@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}Dashboard{% endblock %} · Microtrap Digital</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script src="{{ url_for('static', filename='app.js') }}" defer></script>
+    {% block head %}{% endblock %}
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-header">
+    <div class="header-inner">
+        <a class="brand" href="{{ url_for('home') }}"><span class="brand-mark" aria-hidden="true">MD</span> Microtrap <span class="brand-light">Digital</span></a>
+        {% if g.user %}
+        <form action="{{ url_for('auth.logout') }}" method="post" class="signout">
+            <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+            <span>{{ g.user.username }}</span><button class="quiet" type="submit">Sign out</button>
+        </form>
+        {% else %}
+        <a class="button quiet" href="{{ url_for('auth.login') }}">Sign in</a>
+        {% endif %}
+    </div>
+    {% if g.user %}
+    <nav class="navigation" aria-label="Workspace">
+        {% set links = [
+            ('home', 'Dashboard'), ('camera.camera_page', 'Live Camera'), ('research.test_form', 'New Water Test'),
+            ('analysis', 'AI Analysis'), ('research.history', 'Research History'), ('research.reports', 'Reports'),
+            ('training.studio', 'AI Training Studio'), ('settings', 'Settings')
+        ] %}
+        {% for endpoint, label in links %}
+            {% if endpoint != 'training.studio' or g.user.role == 'technician' %}
+            <a href="{{ url_for(endpoint) }}"{% if request.endpoint == endpoint %} aria-current="page"{% endif %}>{{ label }}</a>
+            {% endif %}
+        {% endfor %}
+    </nav>
+    {% endif %}
+</header>
+<main id="main">{% block content %}{% endblock %}</main>
+</body>
+</html>

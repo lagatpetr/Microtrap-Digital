@@ -1,139 +1,83 @@
-
 import os
-import time
-import re
-from datetime import datetime, timezone
-from threading import Lock
+import secrets
+from datetime import timedelta
 
-from flask import Flask, request, jsonify, render_template
+from flask import Flask, g, jsonify, render_template, request
+from sqlalchemy import func, select
+from werkzeug.exceptions import HTTPException
 
-app = Flask(__name__)
-
-PROJECT_NAME = "Microtrap Digital"
-OFFLINE_TIMEOUT = 45
-
-devices = {}
-device_lock = Lock()
-
-app.config["MAX_CONTENT_LENGTH"] = 10240
+from models import WaterTest, database, env_flag, init_db
+from routes import auth, camera, research, training
 
 
-# WEBSITE
-@app.route("/")
-def home():
-    return render_template("index.html")
-
-
-# SERVER HEALTH CHECK
-@app.route("/health")
-def health():
-    return jsonify({
-        "ok": True,
-        "project": PROJECT_NAME,
-        "status": "running"
-    })
-
-
-# ESP32 HEARTBEAT
-@app.route("/api/heartbeat", methods=["POST"])
-def heartbeat():
-
-    data = request.get_json(silent=True)
-
-    if not isinstance(data, dict):
-        return jsonify({
-            "error": "Invalid JSON"
-        }), 400
-
-    machine_id = str(
-        data.get("machine_id", "")
-    ).strip().upper()
-
-    role = str(
-        data.get("role", "camera")
-    ).lower()
-
-    if not re.fullmatch(r"[A-Z0-9_-]{1,32}", machine_id):
-        return jsonify({
-            "error": "Invalid machine ID"
-        }), 400
-
-    if role not in ["camera", "controller"]:
-        return jsonify({
-            "error": "Invalid device role"
-        }), 400
-
-    device_id = f"{machine_id}:{role}"
-
-    with device_lock:
-
-        if device_id not in devices and len(devices) >= 100:
-            return jsonify({
-                "error": "Device limit reached"
-            }), 503
-
-        devices[device_id] = {
-            "machine_id": machine_id,
-            "role": role,
-            "camera_ready": data.get("camera_ready") is True,
-            "last_seen": time.time()
-        }
-
-    print(
-        f"Heartbeat received: {machine_id} - {role}",
-        flush=True
+def create_app(config=None):
+    app = Flask(__name__)
+    on_render = env_flag("RENDER")
+    app.config.from_mapping(
+        SECRET_KEY=os.getenv("SECRET_KEY") or secrets.token_hex(32),
+        DATABASE_URL=os.getenv("DATABASE_URL", ""),
+        PROTOTYPE_DEVICE_API=env_flag("PROTOTYPE_DEVICE_API", "1"),
+        REQUIRE_PERSISTENT_RESEARCH=on_render,
+        SESSION_COOKIE_SECURE=env_flag("SESSION_COOKIE_SECURE", "1" if on_render else "0"),
+        SESSION_COOKIE_SAMESITE="Lax",
+        PERMANENT_SESSION_LIFETIME=timedelta(hours=12),
+        MAX_CONTENT_LENGTH=64 * 1024,
     )
+    if config:
+        app.config.update(config)
+    init_db(app)
+    camera.init_preview(app)
+    for blueprint in (auth.bp, camera.bp, research.bp, training.bp):
+        app.register_blueprint(blueprint)
+    app.jinja_env.globals.update(csrf_token=auth.csrf_token)
+    app.add_template_filter(camera.timestamp, "iso_timestamp")
 
-    return jsonify({
-        "ok": True,
-        "machine_id": machine_id,
-        "role": role,
-        "message": "Connected successfully"
-    })
+    @app.get("/")
+    def home():
+        tests, reports, count = [], [], None
+        if g.user:
+            with database() as db:
+                scope = WaterTest.machine_id.in_(g.machines)
+                tests = db.scalars(select(WaterTest).where(scope)
+                                   .order_by(WaterTest.created_at.desc()).limit(5)).all()
+                count = db.scalar(select(func.count()).select_from(WaterTest).where(
+                    scope, WaterTest.status == "completed"))
+                reports = db.execute(research.report_list(scope).limit(5)).all()
+        return render_template("index.html", tests=tests, reports=reports, test_count=count)
+
+    @app.get("/health")
+    def health():
+        return jsonify(ok=True, project="Microtrap Digital", status="running")
+
+    @app.get("/analysis")
+    @auth.signed_in
+    def analysis():
+        return render_template("status.html", page="AI Analysis", message="AI detection is not configured.",
+                               detail="A microplastic-specific model must be validated on representative membrane photographs before enabling inference.")
+
+    @app.get("/settings")
+    @auth.signed_in
+    def settings():
+        return render_template("settings.html")
+
+    @app.after_request
+    def private_responses(response):
+        if request.endpoint != "static":
+            response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "SAMEORIGIN"
+        return response
+
+    @app.errorhandler(HTTPException)
+    def http_error(error):
+        if request.path.startswith("/api/"):
+            return jsonify(error=error.description), error.code
+        return render_template("status.html", page=error.name, message=error.description), error.code
+
+    return app
 
 
-# WEBSITE DEVICE STATUS API
-@app.route("/api/devices")
-def get_devices():
+app = create_app()
 
-    now = time.time()
-    result = []
-
-    with device_lock:
-
-        for device in devices.values():
-
-            seconds_ago = max(
-                0, int(now - device["last_seen"])
-            )
-
-            result.append({
-                "machine_id": device["machine_id"],
-                "role": device["role"],
-                "camera_ready": device["camera_ready"],
-                "online": seconds_ago < OFFLINE_TIMEOUT,
-                "seconds_ago": seconds_ago,
-                "last_seen": datetime.fromtimestamp(
-                    device["last_seen"],
-                    timezone.utc
-                ).isoformat()
-            })
-
-    return jsonify({
-        "project": PROJECT_NAME,
-        "devices": result
-    })
-
-
-# START SERVER
 if __name__ == "__main__":
-
-    port = int(os.environ.get("PORT", 8000))
-
-    print("Microtrap Digital Server Starting")
-
-    app.run(
-        host="0.0.0.0",
-        port=port,
-        debug=False
-    )
+    app.run(host="0.0.0.0", port=int(os.getenv("PORT", "8000")))

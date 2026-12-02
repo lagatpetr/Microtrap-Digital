@@ -1,0 +1,13 @@
+{% extends 'base.html' %}
+{% block title %}Report Preview{% endblock %}
+{% block content %}
+<div class="page-heading">
+    <div><h1>Screening report</h1><p class="identifier">{{ report_id }}</p></div>
+    <div class="actions">
+        <a class="button secondary" href="{{ url_for('research.report_form', sample_id=sample_id) }}">Regenerate</a>
+        <a class="button secondary" href="{{ url_for('research.read_report', report_id=report_id, file='view') }}" target="_blank" rel="noopener">Open to print</a>
+        <a class="button" href="{{ url_for('research.read_report', report_id=report_id, file='download') }}">Download PDF</a>
+    </div>
+</div>
+<iframe class="pdf-preview" title="Water sample screening report PDF" src="{{ url_for('research.read_report', report_id=report_id, file='view') }}"></iframe>
+{% endblock %}

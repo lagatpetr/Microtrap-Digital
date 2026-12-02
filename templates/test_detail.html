@@ -1,0 +1,43 @@
+{% extends 'base.html' %}
+{% block title %}{{ test.title or 'Water Test Draft' }}{% endblock %}
+{% block content %}
+<div class="page-heading">
+    <div><h1>{{ test.title or 'Untitled draft' }}</h1><p class="identifier">{{ test.id }} <span class="badge">{{ test.status|capitalize }}</span></p></div>
+    <div class="actions">
+        <a class="button secondary" href="{{ url_for('camera.camera_page', machine=test.machine_id, sample=test.id) }}">Capture evidence</a>
+        {% if test.status == 'draft' %}<a class="button" href="{{ url_for('research.test_form', sample_id=test.id) }}">Edit draft</a>
+        {% else %}<a class="button" href="{{ url_for('research.report_form', sample_id=test.id) }}">Prepare report</a>{% endif %}
+    </div>
+</div>
+<section class="card">
+    <h2>Sample information</h2>
+    <dl class="details">
+        <div><dt>Machine ID</dt><dd>{{ test.machine_id }}</dd></div>
+        {% for field, label, kind, limit in fields if field != 'title' %}
+        <div{% if kind == 'textarea' %} class="full"{% endif %}><dt>{{ label }}</dt><dd>{{ test|attr(field) or '—' }}</dd></div>
+        {% endfor %}
+    </dl>
+</section>
+<section class="card spaced">
+    <h2>Photographic evidence</h2>
+    {% if photos %}
+    <div class="gallery">
+    {% for photo in photos %}
+        <figure>
+            <a href="{{ url_for('camera.read_photo', photo_id=photo.id) }}" target="_blank" rel="noopener">
+                <img loading="lazy" src="{{ url_for('camera.read_photo', photo_id=photo.id) }}" alt="Original camera photograph">
+            </a>
+            <figcaption><time datetime="{{ photo.received_at|iso_timestamp }}"></time><br>
+                {{ photo.width }} × {{ photo.height }} px ·
+                <a href="{{ url_for('camera.read_photo', photo_id=photo.id, download=1) }}">Download JPEG</a>
+            </figcaption>
+        </figure>
+    {% endfor %}
+    </div>
+    {% else %}<p>No photographs are associated with this sample.</p>{% endif %}
+</section>
+<section class="card spaced">
+    <h2>Generated reports</h2>
+    {% include 'report_rows.html' %}
+</section>
+{% endblock %}

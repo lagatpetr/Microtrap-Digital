@@ -1,0 +1,11 @@
+# Replace this path with the absolute path to your extracted dataset directory.
+path: /path/to/microtrap-dataset
+train: images/train
+val: images/val
+test: images/test
+names:
+  0: fibre
+  1: fragment
+  2: bead
+  3: pellet
+  4: film

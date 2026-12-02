@@ -1,0 +1,65 @@
+{% extends 'base.html' %}
+{% block title %}Live Camera{% endblock %}
+{% block head %}<script src="{{ url_for('static', filename='camera.js') }}" defer></script>{% endblock %}
+{% block content %}
+<div class="page-heading"><div><h1>Live camera</h1><p>Inspect the membrane, adjust illumination and capture an evidence photograph.</p></div></div>
+{% if machines %}
+<div id="camera-workspace" data-csrf="{{ csrf_token() }}" data-sample="{{ initial_sample or '' }}">
+    <div class="camera-grid">
+        <section class="card">
+            <div class="section-heading"><h2>Camera preview</h2><span class="badge" id="connection">Checking…</span></div>
+            <div id="viewfinder" class="viewfinder">
+                <p id="preview-message">Waiting for camera status…</p>
+                <img id="preview-image" alt="Most recent live ESP32-CAM frame" hidden>
+            </div>
+            <div class="section-heading image-meta">
+                <span id="preview-time">No current frame</span>
+                <button class="secondary compact" id="fullscreen" type="button" hidden>Fullscreen</button>
+            </div>
+        </section>
+        <section class="card">
+            <h2>Camera controls</h2>
+            <label>Machine
+                <select id="machine">
+                {% for machine in machines %}
+                <option{% if machine == initial_machine %} selected{% endif %}>{{ machine }}</option>
+                {% endfor %}
+                </select>
+            </label>
+            <p id="hardware-status"></p>
+            <div class="control-group">
+                <h3>Preview</h3>
+                <div class="actions">
+                    <button data-action="start_preview" type="button" disabled>Start preview</button>
+                    <button data-action="stop_preview" type="button" class="secondary" disabled>Stop preview</button>
+                </div>
+            </div>
+            <div class="control-group">
+                <h3>Flashlight <span id="flash-status" class="badge"></span></h3>
+                <div class="actions">
+                    <button data-action="flash_on" type="button" class="secondary" disabled>Turn on</button>
+                    <button data-action="flash_off" type="button" class="secondary" disabled>Turn off</button>
+                </div>
+            </div>
+            <div class="control-group">
+                <label>Associate capture with a water test
+                    <select id="sample"><option value="">No sample</option></select>
+                </label>
+                <button data-action="capture" type="button" disabled>Capture photograph</button>
+            </div>
+            <p id="command-feedback" role="status"></p>
+        </section>
+    </div>
+    <section class="card spaced">
+        <div class="section-heading"><h2>Camera responses</h2></div>
+        <ul class="records" id="commands"><li>No commands sent.</li></ul>
+    </section>
+    <section class="card spaced">
+        <div class="section-heading"><h2>Evidence gallery</h2></div>
+        <div class="gallery" id="gallery"><p>No photographs captured.</p></div>
+    </section>
+</div>
+{% else %}
+<p class="empty">No machines are assigned to this account.</p>
+{% endif %}
+{% endblock %}

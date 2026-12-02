@@ -1,0 +1,20 @@
+{% extends 'base.html' %}
+{% block title %}Research History{% endblock %}
+{% block content %}
+<div class="page-heading"><div><h1>Research history</h1><p>Water tests for your assigned machines.</p></div>
+<a class="button" href="{{ url_for('research.test_form') }}">Register water test</a></div>
+{% if tests %}
+<div class="card table-wrap">
+<table>
+    <thead><tr><th>Water test</th><th>Machine</th><th>Test date</th><th>Status</th></tr></thead>
+    <tbody>
+    {% for test in tests %}
+    <tr><td><a href="{{ url_for('research.test_detail', sample_id=test.id) }}">{{ test.title or 'Untitled draft' }}</a>
+        <small class="identifier">{{ test.id }}</small></td><td>{{ test.machine_id }}</td>
+        <td>{{ test.test_date or '—' }}</td><td><span class="badge">{{ test.status|capitalize }}</span></td></tr>
+    {% endfor %}
+    </tbody>
+</table>
+</div>
+{% else %}<p class="empty">No water tests registered.</p>{% endif %}
+{% endblock %}

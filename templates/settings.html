@@ -1,0 +1,14 @@
+{% extends 'base.html' %}
+{% block title %}Settings{% endblock %}
+{% block content %}
+<div class="page-heading"><h1>Settings</h1></div>
+<section class="card">
+    <h2>Workspace access</h2>
+    <dl class="details">
+        <div><dt>Username</dt><dd>{{ g.user.username }}</dd></div>
+        <div><dt>Role</dt><dd>{{ g.user.role|capitalize }}</dd></div>
+        <div><dt>Assigned machines</dt><dd>{{ g.machines|sort|join(', ') or 'None' }}</dd></div>
+        <div><dt>AI detection</dt><dd>Unconfigured</dd></div>
+    </dl>
+</section>
+{% endblock %}

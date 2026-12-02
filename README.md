@@ -1,54 +1,104 @@
-
 # Microtrap Digital
 
-An IoT-enabled environmental research platform
-for suspected microplastic detection and analysis.
+Microtrap Digital registers water samples, remotely operates an AI Thinker ESP32-CAM, stores original evidence photographs, and generates A4 water sample screening reports. AI detection is unconfigured. The main ESP32 controller is a future feature.
 
-## Phase 1
+## Run locally
 
-- ESP32-CAM connectivity
-- WiFi Manager
-- Automatic cloud connection
-- Machine identification
-- Real-time online and offline status
+Use Python 3.12 or a compatible Python 3 release.
 
-## Camera Setup
-
-Hotspot: Microtrap-Digital
-Password: 12345678
-Portal: http://192.168.4.1
-Default Machine ID: MT-001
-
-No device key required during prototype testing.
-
-## Server
-
-Python Flask
-Render Cloud Hosting
-Gunicorn
-
-## Local Installation
-
+```sh
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
+export SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+flask --app app auth create-user researcher --machine MT-001
+flask --app app auth create-user technician --role technician --machine MT-001
 python app.py
+```
 
-## Future Development
+Open `http://localhost:8000`. The CLI prompts for a password of at least 12 characters. Repeat `--machine` to assign multiple cameras, or use `flask --app app auth assign-machine USERNAME MACHINE_ID` later. Accounts can access records for their assigned machines. Technicians can also manage training datasets and register evaluated model candidates. The public dashboard displays camera connectivity. Camera controls, images, reports and all research records require a signed-in, assigned account.
 
-- Remote camera light control
-- Camera image capture
-- Researcher accounts
-- Technician accounts
-- Existing AI detection model
-- Training image uploads
-- AI model training
-- Main ESP32 integration
-- Pump automation
+1. Register a water test as a draft or complete it after entering the sample details. Drafts receive a permanent sample ID.
+2. From the test record, open **Capture evidence**. The camera page preselects that machine and sample.
+3. Start the preview, adjust the flashlight, and capture a photograph. Check **Camera responses** for confirmation.
+4. Complete the water test, then open **Prepare report**. Edit the narrative and generate the PDF. Each generated report retains its own PDF, reference, and evidence snapshot. Open the PDF to print it or download it from **Reports**.
 
-## Prototype Limitations
+## Existing Render service
 
-Connection status is stored in memory.
-Device authentication is disabled.
-TLS certificate verification must be enabled
-before production use.
+Use the existing `microtrap-digital` web service and its repository. The build and start commands are in [render.yaml](render.yaml). Keep **one Gunicorn worker** for the in-memory preview cache. The worker supports concurrent requests using four threads.
+
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | PostgreSQL connection string for durable cloud storage. `postgres://`, `postgresql://` and `postgresql+psycopg://` URLs work with Psycopg 3. Locally the default is `instance/microtrap.sqlite3`. |
+| `SECRET_KEY` | Stable random secret for signed sessions. Set this on Render and keep it out of source control. The app generates a temporary process secret if unset. |
+| `PROTOTYPE_DEVICE_API` | Enabled by default for Machine ID-only firmware. Set to `0` to disable the prototype device endpoints. |
+| `SESSION_COOKIE_SECURE` | Defaults to enabled on Render and disabled for local HTTP. Set to `1` for other HTTPS deployments. |
+| `PORT` | HTTP port. Render provides this variable. The local default is 8000. |
+
+Create accounts against the target database using the CLI on a trusted machine with database access. On Render, set a persistent database URL before provisioning accounts. The app creates its initial schema at startup. Take a database backup before deploying future schema changes. The previous prototype kept only device state in memory. An existing camera reappears on its next heartbeat.
+
+PostgreSQL stores original evidence JPEGs, generated PDFs, uploaded training images, and their metadata. This keeps records and files together across Render restarts and backups. Storage use grows with every original, training upload, and report version. Include those files when sizing and backing up the database. Preview uses a bounded in-memory cache with one frame per active machine. The app discards preview frames after nine seconds and never adds them to a report. If the cloud storage allocation is limited, use it with a small prototype workload.
+
+Device paths use Machine ID-only prototype communication. Anyone able to impersonate a Machine ID can falsify its device traffic. Treat evidence provenance accordingly. Device provisioning can later place a certificate or per-device credential at the prototype API boundary and switch off the current routes. Research account passwords stay separate from camera setup. The firmware uses HTTPS with certificate verification disabled for the prototype.
+
+## ESP32-CAM setup and hardware check
+
+Use the Arduino ESP32 core, WiFiManager, and ArduinoJson 7. The firmware was compiled with ESP32 Arduino core 3.3.10, WiFiManager 2.0.17, and ArduinoJson 7.4.3.
+
+```sh
+arduino-cli compile --fqbn esp32:esp32:esp32cam firmware/MicrotrapDigital
+arduino-cli upload --fqbn esp32:esp32:esp32cam -p /dev/ttyUSB0 firmware/MicrotrapDigital
+```
+
+Adapt the port to the connected board. Use a stable 5 V supply and 3.3 V serial logic. As required by your programmer, hold GPIO 0 low at reset to enter flashing mode, then release GPIO 0 and reset to run the camera. GPIO 4 drives the flashlight. The sketch does not initialize a microSD card.
+
+- Make sure the updated backend is available at the existing Render URL before testing new camera controls. The previous heartbeat payload remains accepted and continues to populate camera status during the transition.
+- At 115200 baud, send **W** to reopen WiFiManager. Join **Microtrap-Digital** with password **12345678** and open `http://192.168.4.1` if the portal does not open automatically. Save Wi-Fi credentials and a unique Machine ID. The default is **MT-001**. The server URL is already embedded in the sketch.
+- Open **Live Camera** and confirm that the assigned camera is online and ready. Start preview and move an object in front of the lens. Confirm new 320 × 240 JPEGs arrive approximately every 2.5 seconds on a responsive connection. Stop preview and check that the display clears.
+- Turn the flashlight on and off. Leave it on once and confirm it turns off after 20 seconds. Disconnect Wi-Fi during another check and confirm the LED turns off and the board reconnects.
+- Capture into a registered sample. Confirm the command completes, the gallery downloads the original JPEG, and the generated PDF embeds the same image. Evidence capture uses 1600 × 1200 with PSRAM and 640 × 480 otherwise.
+- Restart the camera. Check that Wi-Fi and Machine ID persist. Start a new preview and confirm the camera produces current images. For a lost upload confirmation, the server accepts a retry of the same capture ID without creating a duplicate.
+
+## Camera API contract
+
+Device requests originate from the board. The researcher’s browser never connects directly to the ESP32-CAM.
+
+| Request | Device data |
+| --- | --- |
+| `POST /api/heartbeat` | JSON `machine_id`, `role: "camera"`, `camera_ready`. Updated firmware also sends `protocol: 1`, `flashlight`, and the acknowledged `preview_token`. The updated response includes `command: null` or a command with `id`, `action` and `ttl_ms`. |
+| `POST /api/device/cameras/{machine}/commands/{id}/result` | JSON `status: "completed"` or `"failed"` and an optional short `message`. |
+| `POST /api/device/cameras/{machine}/preview/{token}` | QVGA JPEG with `Content-Type: image/jpeg`. The token is the acknowledged start-preview command ID. |
+| `POST /api/device/cameras/{machine}/captures/{id}` | Original JPEG with `Content-Type: image/jpeg`. A successful upload completes the capture command and uses its saved sample association. |
+
+The server records the image receipt timestamp in UTC. The camera journals the last attempted command ID so a reboot does not rerun an ambiguous capture or flashlight command.
+
+## AI detection and technician workflow
+
+The AI Analysis page reports that detection is unconfigured. Reports mark particle counts and model information unavailable. A published mangrove filter benchmark provides candidate model checkpoints and documents uncertainty about overlap between its historical splits. A separate YOLO-guided study used controlled membrane microscopy. Evaluate candidate weights and licensing terms, input optics and field of view, particle classes, and held-out performance on this camera before integrating inference. [Benchmark checkpoints](https://github.com/23Chloe/Microplastics-Identification/releases/tag/model-weights-v1) · [Dataset split provenance](https://github.com/23Chloe/Microplastics-Identification/blob/main/docs/ANNOTATION_AND_SPLIT_PROVENANCE.md) · [YOLO-guided microscopy study](https://pubs.rsc.org/ay/articlelanding/2026/ay/d6ay00142d)
+
+1. In **AI Training Studio**, create a dataset for an assigned machine and specify the particle categories. Add JPEG or PNG files or import evidence photographs. Keep images from the same sample or source in the same split. Use independently acquired test samples.
+2. Draw and review boxes. Save an empty review for a verified clean membrane. Export the reviewed images and their labels as a YOLO ZIP. The archive needs reviewed images in both train and validation splits.
+3. Unzip the dataset on a local GPU, Google Colab, or another external training system. Check the license of the model and training dependency. Install Ultralytics 8.4 or a compatible release in the GPU environment. Use a trusted local detector checkpoint. [Ultralytics training](https://docs.ultralytics.com/modes/train/) · [Evaluation](https://docs.ultralytics.com/modes/val/)
+4. Run training and validation with the script below. Include `--test` when the export contains a held-out test split. The script records measured overall and per-class metrics and exports an ONNX artifact. Keep untrusted weight files outside the web service.
+
+```sh
+python training/train.py --base-model /path/to/trusted-model.pt \
+  --dataset /path/to/expanded-dataset/dataset.yaml --version membrane-v1 \
+  --epochs 50 --image-size 640 --batch-size 8 --test
+```
+
+Register the evaluated candidate in the studio with its provenance, license, input size, ONNX SHA-256 digest, and the script’s `metrics.json`. Candidate metadata is stored in the application. Artifact storage and inference deployment are external. The current application does not activate model candidates.
+
+Existing datasets can be imported from a YOLO ZIP with a root `dataset.yaml` or `data.yaml`, matching class order, images under `images/{train,val,test}`, and corresponding `labels/{train,val,test}` text files. Import allows up to 100 images and 50 MiB of uncompressed content. An optional `groups.json` maps archive image paths to source-group names. The studio exports this manifest. Assign source groups before import when multiple filenames represent the same sample. The studio treats an empty label file as a reviewed negative example and a missing label file as an image awaiting review.
+
+## Verify
+
+```sh
+python -m unittest discover -s tests -v
+python -m compileall -q app.py models.py report_generator.py routes training
+node --check static/app.js
+node --check static/camera.js
+node --check static/annotation.js
+```
+
+The API tests use a temporary SQLite database by default and send test JPEGs using the firmware contract. Set `MICROTRAP_TEST_DATABASE_URL` to a PostgreSQL database where the test user can create a temporary schema to run the same suite against PostgreSQL. Physical checks are listed above.

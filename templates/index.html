@@ -1,295 +1,50 @@
-
-<!DOCTYPE html>
-<html lang="en">
-
-<head>
-
-    <meta charset="UTF-8">
-
-    <meta name="viewport"
-          content="width=device-width, initial-scale=1.0">
-
-    <title>Microtrap Digital</title>
-
-    <link rel="stylesheet"
-          href="{{ url_for('static', filename='style.css') }}">
-
-</head>
-
-<body>
-
-    <header>
-
-        <div class="brand">
-            <div class="logo">MD</div>
-
-            <div>
-                <h1>Microtrap Digital</h1>
-                <p>Environmental Research Platform</p>
-            </div>
-        </div>
-
-        <span class="version">VERSION 1.0</span>
-
-    </header>
-
-    <main>
-
-        <section class="hero">
-
-            <span class="tag">
-                CONNECTED RESEARCH TECHNOLOGY
-            </span>
-
-            <h2>Device Monitoring Dashboard</h2>
-
-            <p>
-                Monitor connected cameras and future
-                Microtrap research equipment in real time.
-            </p>
-
-        </section>
-
-        <section class="stats">
-
-            <div class="card">
-                <p>Cloud Server</p>
-                <h2 id="serverStatus">Connecting...</h2>
-            </div>
-
-            <div class="card">
-                <p>Cameras Online</p>
-                <h2 id="cameraCount">0</h2>
-            </div>
-
-            <div class="card">
-                <p>Total Devices</p>
-                <h2 id="deviceCount">0</h2>
-            </div>
-
-            <div class="card">
-                <p>Main Controllers Online</p>
-                <h2 id="controllerCount">0</h2>
-            </div>
-
-        </section>
-
-        <section class="panel">
-
-            <div class="panel-header">
-
-                <div>
-                    <h2>Connected Devices</h2>
-                    <p>Automatically refreshed every 5 seconds</p>
-                </div>
-
-                <button onclick="loadDevices()">
-                    Refresh
-                </button>
-
-            </div>
-
-            <div id="devices">
-
-                <div class="empty">
-                    Waiting for Microtrap devices...
-                </div>
-
-            </div>
-
-        </section>
-
-        <section class="roadmap">
-
-            <div class="card">
-                <span class="tag">PHASE 01</span>
-                <h3>Camera Connectivity</h3>
-                <p>Wi-Fi and cloud communication.</p>
-            </div>
-
-            <div class="card">
-                <span class="tag">PHASE 02</span>
-                <h3>AI Detection</h3>
-                <p>Microplastic screening and analysis.</p>
-            </div>
-
-            <div class="card">
-                <span class="tag">PHASE 03</span>
-                <h3>AI Training Studio</h3>
-                <p>Custom datasets and model training.</p>
-            </div>
-
-            <div class="card">
-                <span class="tag">PHASE 04</span>
-                <h3>Main Controller</h3>
-                <p>Pumps and filtration automation.</p>
-            </div>
-
-        </section>
-
-    </main>
-
-    <footer>
-        Microtrap Digital |
-        Environmental Innovation and Research
-    </footer>
-
-    <script>
-
-        function addText(parent, tag, text, className) {
-
-            const element = document.createElement(tag);
-
-            element.textContent = text;
-
-            if (className) {
-                element.className = className;
-            }
-
-            parent.appendChild(element);
-
-            return element;
-        }
-
-
-        async function loadDevices() {
-
-            const container =
-                document.getElementById("devices");
-
-            const status =
-                document.getElementById("serverStatus");
-
-            try {
-
-                const response = await fetch(
-                    "/api/devices",
-                    { cache: "no-store" }
-                );
-
-                if (!response.ok) {
-                    throw new Error("Server unavailable");
-                }
-
-                const data = await response.json();
-
-                const devices = data.devices;
-
-                status.textContent = "Connected";
-                status.className = "online";
-
-                document.getElementById(
-                    "cameraCount"
-                ).textContent = devices.filter(
-                    d => d.role === "camera" && d.online
-                ).length;
-
-                document.getElementById(
-                    "controllerCount"
-                ).textContent = devices.filter(
-                    d => d.role === "controller" && d.online
-                ).length;
-
-                document.getElementById(
-                    "deviceCount"
-                ).textContent = devices.length;
-
-                container.replaceChildren();
-
-                if (devices.length === 0) {
-
-                    addText(
-                        container,
-                        "div",
-                        "No devices connected yet. Power on your ESP32-CAM.",
-                        "empty"
-                    );
-
-                    return;
-                }
-
-                devices.forEach(device => {
-
-                    const card =
-                        document.createElement("div");
-
-                    card.className = "device";
-
-                    addText(
-                        card,
-                        "h3",
-                        device.machine_id
-                    );
-
-                    addText(
-                        card,
-                        "span",
-                        device.online ? "ONLINE" : "OFFLINE",
-                        device.online ? "online" : "offline"
-                    );
-
-                    addText(
-                        card,
-                        "p",
-                        device.role === "camera"
-                            ? "ESP32-CAM"
-                            : "Main ESP32 Controller"
-                    );
-
-                    if (device.role === "camera") {
-
-                        addText(
-                            card,
-                            "p",
-                            "Camera hardware: " +
-                            (device.camera_ready
-                                ? "Ready"
-                                : "Not initialized")
-                        );
-                    }
-
-                    addText(
-                        card,
-                        "p",
-                        "Last heartbeat: " +
-                        device.seconds_ago +
-                        " seconds ago"
-                    );
-
-                    container.appendChild(card);
-
-                });
-
-            } catch (error) {
-
-                status.textContent = "Disconnected";
-                status.className = "offline";
-
-                container.replaceChildren();
-
-                addText(
-                    container,
-                    "div",
-                    "Unable to communicate with the server.",
-                    "empty"
-                );
-
-                ["cameraCount", "controllerCount", "deviceCount"]
-                    .forEach(id => {
-                        document.getElementById(id)
-                            .textContent = "--";
-                    });
-
-                console.error(error);
-            }
-        }
-
-        loadDevices();
-
-        setInterval(loadDevices, 5000);
-
-    </script>
-
-</body>
-
-</html>
+{% extends 'base.html' %}
+{% block content %}
+<div class="page-heading">
+    <div><h1>Research dashboard</h1><p>Monitor camera connectivity and review water sample records.</p></div>
+    {% if g.user %}<a class="button" href="{{ url_for('research.test_form') }}">Register water test</a>{% endif %}
+</div>
+<section class="metrics" aria-label="Workspace status">
+    <article class="card metric"><p>Cloud server</p><strong id="server-status">Checking…</strong></article>
+    <article class="card metric"><p>Cameras online</p><strong id="camera-count">—</strong></article>
+    {% if g.user %}
+    <article class="card metric"><p>Completed water tests</p><strong>{{ test_count }}</strong></article>
+    <article class="card metric"><p>Completed analyses</p><strong>Unavailable</strong></article>
+    {% endif %}
+</section>
+<div class="workspace-grid">
+    <section class="card">
+        <div class="section-heading"><h2>Connected cameras</h2><button class="secondary compact" type="button" id="refresh-devices">Refresh</button></div>
+        <div id="devices" data-url="{{ url_for('camera.devices') }}">Checking for camera heartbeats…</div>
+    </section>
+    <aside class="card">
+        <h2>Equipment and analysis</h2>
+        <dl class="stacked">
+            <div><dt>Active AI model</dt><dd>AI detection is not configured.</dd></div>
+            <div><dt>Main controller</dt><dd>Future feature</dd></div>
+        </dl>
+    </aside>
+</div>
+{% if g.user %}
+<div class="workspace-grid">
+    <section class="card">
+        <div class="section-heading"><h2>Recent water tests</h2><a href="{{ url_for('research.history') }}">View history</a></div>
+        <ul class="records">
+        {% for test in tests %}
+            <li><a href="{{ url_for('research.test_detail', sample_id=test.id) }}">{{ test.title or test.id }}</a>
+                <span class="badge">{{ test.status|capitalize }}</span></li>
+        {% else %}<li>No water tests registered.</li>{% endfor %}
+        </ul>
+    </section>
+    <section class="card">
+        <div class="section-heading"><h2>Recent reports</h2><a href="{{ url_for('research.reports') }}">View reports</a></div>
+        <ul class="records">
+        {% for report in reports %}
+            <li><a href="{{ url_for('research.read_report', report_id=report.id) }}">{{ report.title }}</a>
+                <time datetime="{{ report.created_at|iso_timestamp }}"></time></li>
+        {% else %}<li>No reports generated.</li>{% endfor %}
+        </ul>
+    </section>
+</div>
+{% endif %}
+{% endblock %}

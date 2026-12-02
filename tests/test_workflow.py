@@ -1,0 +1,331 @@
+import io
+import json
+import os
+import re
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+from zipfile import ZipFile
+
+from PIL import Image
+from sqlalchemy import create_engine
+from sqlalchemy.engine import make_url
+from sqlalchemy.schema import CreateSchema, DropSchema
+
+from app import create_app
+from models import Base
+from report_generator import default_narrative
+
+
+def jpeg(size):
+    buffer = io.BytesIO()
+    Image.new("RGB", size, "#326354").save(buffer, "JPEG")
+    return buffer.getvalue()
+
+
+FORM = dict(
+    machine_id="MT-001", intent="complete", institution="Peter's School",
+    title="School Drinking Water Screening", water_source="Tap water",
+    location="School kitchen", collection_date="2026-11-28", test_date="2026-11-29",
+    volume="250", pore_size="0.45", researcher="Peter", contact="Private Contact",
+    observations="Optical imaging of the membrane.",
+)
+
+
+class CameraResearchWorkflow(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temporary = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.temporary.cleanup)
+        test_url = os.environ.get("MICROTRAP_TEST_DATABASE_URL")
+        if test_url:
+            url = make_url(test_url).set(drivername="postgresql+psycopg")
+            engine = create_engine(url)
+            cls.addClassCleanup(engine.dispose)
+            schema = f"microtrap_test_{uuid4().hex}"
+            with engine.begin() as connection:
+                connection.execute(CreateSchema(schema))
+
+            def remove_test_schema():
+                with engine.begin() as connection:
+                    connection.execute(DropSchema(schema, cascade=True))
+
+            cls.addClassCleanup(remove_test_schema)
+            options = f"{url.query.get('options', '')} -csearch_path={schema}".strip()
+            test_url = url.update_query_dict({"options": options}).render_as_string(hide_password=False)
+        cls.config = dict(
+            TESTING=True, SECRET_KEY="test-key", SESSION_COOKIE_SECURE=False,
+            PROTOTYPE_DEVICE_API=True, REQUIRE_PERSISTENT_RESEARCH=False,
+            DATABASE_URL=test_url or f"sqlite:///{Path(cls.temporary.name) / 'tests.sqlite3'}",
+        )
+        cls.preview_bytes = jpeg((320, 240))
+        cls.evidence_bytes = jpeg((1600, 1200))
+
+    def setUp(self):
+        self.app = create_app(self.config)
+        self.addCleanup(self.app.extensions["database"].dispose)
+        self.addCleanup(Base.metadata.drop_all, self.app.extensions["database"])
+        self.client = self.app.test_client()
+        self.board = self.app.test_client()
+        for username, role, machine in (("researcher", "researcher", "MT-001"),
+                                         ("technician", "technician", "MT-002")):
+            result = self.app.test_cli_runner().invoke(
+                args=["auth", "create-user", username, "--role", role, "--machine", machine],
+                input="test-passphrase\ntest-passphrase\n",
+            )
+            self.assertEqual(result.exit_code, 0, result.output or result.exception)
+
+    def login(self, username="researcher", browser=None):
+        browser = browser or self.client
+        browser.get("/login")
+        with browser.session_transaction() as session:
+            token = session["csrf"]
+        response = browser.post("/login", data=dict(csrf=token, username=username, password="test-passphrase"))
+        self.assertEqual(response.status_code, 302)
+        browser.get("/")
+        with browser.session_transaction() as session:
+            return session["csrf"]
+
+    def heartbeat(self, **values):
+        return self.board.post("/api/heartbeat", json=dict(
+            machine_id="MT-001", role="camera", camera_ready=True, protocol=1, **values,
+        ))
+
+    def queue(self, action, sample=None):
+        response = self.client.post("/api/cameras/MT-001/commands",
+                                    headers={"X-CSRF-Token": self.csrf},
+                                    json=dict(action=action, sample_id=sample))
+        self.assertEqual(response.status_code, 202, response.get_data(as_text=True))
+        return response.json["id"]
+
+    def resolve(self, command_id, status="completed"):
+        return self.board.post(f"/api/device/cameras/MT-001/commands/{command_id}/result",
+                               json=dict(status=status))
+
+    def capture(self, command_id, content=None):
+        return self.board.post(f"/api/device/cameras/MT-001/captures/{command_id}",
+                               content_type="image/jpeg", data=content if content is not None
+                               else self.evidence_bytes)
+
+    def preview(self, token):
+        return self.board.post(f"/api/device/cameras/MT-001/preview/{token}",
+                               content_type="image/jpeg", data=self.preview_bytes)
+
+    def create_test(self, **values):
+        response = self.client.post("/tests/new", data={**FORM, "csrf": self.csrf, **values})
+        self.assertEqual(response.status_code, 302, response.get_data(as_text=True))
+        return response.headers["Location"].rsplit("/", 1)[1]
+
+    def state(self):
+        return self.client.get("/api/cameras/MT-001/state").json
+
+    def test_legacy_heartbeat_and_public_status(self):
+        response = self.board.post("/api/heartbeat", json={
+            "machine_id": " mt-001 ", "role": "camera", "camera_ready": True,
+        })
+        self.assertEqual(response.json, dict(ok=True, machine_id="MT-001", role="camera",
+                                             message="Connected successfully"))
+        self.assertTrue(self.board.get("/health").json["ok"])
+        response = self.board.get("/api/devices").json["devices"][0]
+        self.assertTrue(response["online"])
+        self.assertFalse(response["remote_control"])
+        self.assertEqual(self.board.post("/api/heartbeat", json={"machine_id": "../bad"}).status_code, 400)
+        self.assertEqual(self.board.post("/api/heartbeat", data=b"x" * 4097,
+                                        content_type="application/json").status_code, 413)
+        self.csrf = self.login()
+        self.assertEqual(self.client.post("/api/cameras/MT-001/commands",
+                                          headers={"X-CSRF-Token": self.csrf},
+                                          json=dict(action="capture")).status_code, 409)
+
+    def test_permissions_and_csrf(self):
+        self.heartbeat()
+        self.assertEqual(self.client.get("/api/cameras/MT-001/state").status_code, 401)
+        self.assertEqual(self.client.get("/tests").status_code, 302)
+        self.csrf = self.login()
+        self.assertEqual(self.client.get("/api/cameras/MT-002/state").status_code, 404)
+        self.assertEqual(self.client.post("/api/cameras/MT-001/commands",
+                                          json=dict(action="capture")).status_code, 400)
+        self.assertEqual(self.client.get("/training").status_code, 403)
+        sample = self.create_test()
+        technician = self.app.test_client()
+        self.login("technician", technician)
+        self.assertEqual(technician.get("/training").status_code, 200)
+        self.assertEqual(technician.get(f"/tests/{sample}").status_code, 404)
+        self.assertNotIn(FORM["title"].encode(), technician.get("/tests").data)
+
+    def test_preview_starts_expires_and_stops(self):
+        self.csrf = self.login()
+        self.heartbeat()
+        command_id = self.queue("start_preview")
+        self.assertEqual(self.preview(command_id).status_code, 409)
+        self.assertEqual(self.heartbeat().json["command"]["id"], command_id)
+        self.assertEqual(self.resolve(command_id).status_code, 200)
+        self.assertEqual(self.preview(command_id).status_code, 200)
+        self.assertGreater(self.state()["preview_ttl_ms"], 0)
+        response = self.client.get("/api/cameras/MT-001/preview")
+        self.assertEqual(response.data, self.preview_bytes)
+        self.assertEqual(response.headers["Cache-Control"], "no-store")
+        now = time.time()
+        with patch("routes.camera.time", return_value=now + 10):
+            self.assertIsNone(self.state()["preview_at"])
+            self.assertEqual(self.client.get("/api/cameras/MT-001/preview").status_code, 404)
+        stop = self.queue("stop_preview")
+        self.heartbeat(preview_token=command_id)
+        self.assertEqual(self.resolve(stop).status_code, 200)
+        self.assertEqual(self.preview(command_id).status_code, 409)
+        restart = self.queue("start_preview")
+        self.heartbeat()
+        self.resolve(restart)
+        self.assertIsNone(self.state()["preview_at"])
+        self.assertEqual(self.preview(restart).status_code, 200)
+
+    def test_light_state_failure_expiry_and_pending_deduplication(self):
+        self.csrf = self.login()
+        self.heartbeat()
+        flash_on = self.queue("flash_on")
+        duplicate = self.client.post("/api/cameras/MT-001/commands",
+                                     headers={"X-CSRF-Token": self.csrf}, json=dict(action="flash_on"))
+        self.assertEqual(duplicate.status_code, 409)
+        self.assertEqual(self.heartbeat().json["command"]["id"], flash_on)
+        self.assertEqual(self.heartbeat().json["command"]["id"], flash_on)
+        self.assertEqual(self.resolve(flash_on).status_code, 200)
+        self.assertEqual(self.resolve(flash_on).status_code, 200)
+        self.assertIsNone(self.heartbeat(flashlight=True).json["command"])
+        self.assertTrue(self.state()["device"]["flashlight"])
+        self.heartbeat(flashlight=False)
+        self.assertFalse(self.state()["device"]["flashlight"])
+        flash_off = self.queue("flash_off")
+        self.heartbeat()
+        now = time.time()
+        with patch("routes.camera.time", return_value=now + 26):
+            self.assertEqual(self.state()["commands"][0]["status"], "expired")
+            self.assertEqual(self.resolve(flash_off).status_code, 410)
+        fail = self.queue("capture")
+        self.heartbeat()
+        self.assertEqual(self.resolve(fail, "failed").status_code, 200)
+        self.assertEqual(self.state()["commands"][0]["status"], "failed")
+
+    def test_draft_validation_capture_pdf_and_restart(self):
+        self.csrf = self.login()
+        response = self.client.post("/tests/new", data={**FORM, "volume": "0", "csrf": self.csrf})
+        self.assertEqual(response.status_code, 422)
+        sample = self.create_test(intent="draft", volume="")
+        self.assertEqual(self.client.get(f"/tests/{sample}/report").status_code, 409)
+        self.assertEqual(self.client.post(f"/tests/{sample}/edit",
+                                          data={**FORM, "csrf": self.csrf}).status_code, 302)
+
+        self.heartbeat()
+        photo = self.queue("capture", sample)
+        self.assertEqual(self.capture(photo).status_code, 404)
+        command = self.heartbeat().json["command"]
+        self.assertEqual(command["id"], photo)
+        self.assertGreater(command["ttl_ms"], 0)
+        self.assertEqual(self.resolve(photo).status_code, 409)
+        self.assertEqual(self.capture(photo, b"\xff\xd8 invalid\xff\xd9").status_code, 400)
+        self.assertEqual(self.capture(photo, jpeg((1601, 1200))).status_code, 400)
+        self.assertEqual(self.capture(photo).status_code, 200)
+        self.assertEqual(self.capture(photo).status_code, 200)
+        self.assertEqual(len(self.state()["photos"]), 1)
+        self.assertEqual(self.state()["photos"][0]["sample_id"], sample)
+        self.assertEqual(self.client.get(f"/photographs/{photo}?download=1").data, self.evidence_bytes)
+        self.assertIn(photo.encode(), self.client.get(f"/tests/{sample}").data)
+        self.assertEqual(self.board.get(f"/photographs/{photo}").status_code, 302)
+
+        response = self.client.post(f"/tests/{sample}/report", data={**default_narrative(),
+                                                                     "csrf": self.csrf})
+        self.assertEqual(response.status_code, 302)
+        url = response.headers["Location"]
+        self.assertRegex(url, r"/reports/RPT-[0-9A-F]{32}$")
+        response = self.client.get(url + "?file=download")
+        self.assertEqual(response.mimetype, "application/pdf")
+        self.assertIn("attachment", response.headers["Content-Disposition"])
+        self.assertTrue(response.data.startswith(b"%PDF-"))
+        self.assertRegex(response.data, rb"/Subtype\s*/Image\b")
+        self.assertIn(b"/MediaBox [ 0 0 595.2756 841.8898 ]", response.data)
+        self.assertEqual(self.client.get(url).status_code, 200)
+        self.assertIn(url.encode(), self.client.get("/reports").data)
+
+        restarted_app = create_app(self.config)
+        self.addCleanup(restarted_app.extensions["database"].dispose)
+        restarted = restarted_app.test_client()
+        self.login(browser=restarted)
+        self.assertIn(FORM["title"].encode(), restarted.get(f"/tests/{sample}").data)
+        self.assertEqual(restarted.get(url + "?file=download").data, response.data)
+
+    def test_report_with_no_image_and_regeneration(self):
+        self.csrf = self.login()
+        sample = self.create_test(observations=("Long observation " * 130)[:3000])
+        report = f"/tests/{sample}/report"
+        first = self.client.post(report, data={**default_narrative(), "csrf": self.csrf})
+        second = self.client.post(report, data={**default_narrative(), "csrf": self.csrf,
+                                                "reviewed_by": "A. Reviewer"})
+        self.assertNotEqual(first.headers["Location"], second.headers["Location"])
+        pdf = self.client.get(second.headers["Location"] + "?file=view")
+        self.assertNotIn(b"/Subtype /Image", pdf.data)
+        self.assertRegex(pdf.data, rb"/Count [2-9]\b")
+
+    def test_prototype_api_can_be_disabled(self):
+        self.app.config["PROTOTYPE_DEVICE_API"] = False
+        self.assertEqual(self.heartbeat().status_code, 403)
+        self.assertEqual(self.preview("a" * 32).status_code, 403)
+        self.assertTrue(self.client.get("/health").json["ok"])
+
+    def test_technician_dataset_annotation_and_yolo_export(self):
+        token = self.login("technician")
+        response = self.client.post("/training", data=dict(
+            csrf=token, name="Membranes", machine_id="MT-002", classes="fibre, fragment",
+        ))
+        self.assertEqual(response.status_code, 302)
+        dataset_url = response.headers["Location"]
+
+        def add_image(name, group, split):
+            return self.client.post(dataset_url + "/images", data=dict(
+                csrf=token, name=name, group=group, split=split, photo=(io.BytesIO(self.preview_bytes), "image.jpg"),
+            ))
+
+        self.assertEqual(add_image("Membrane one", "source-1", "train").status_code, 302)
+        self.assertEqual(add_image("Another crop", "source-1", "val").status_code, 409)
+        self.assertEqual(add_image("Clean membrane", "source-2", "val").status_code, 302)
+        self.assertEqual(self.client.get(dataset_url + "/export").status_code, 409)
+        html = self.client.get(dataset_url).get_data(as_text=True)
+        edit_links = re.findall(f'href="({dataset_url}/images/[0-9a-f]+)"', html)
+        self.assertEqual(len(edit_links), 2)
+        clean, annotated = edit_links
+        self.assertEqual(self.client.get(clean + "?jpeg=1").mimetype, "image/jpeg")
+        box = json.dumps([[0, .25, .25, .75, .75]])
+        for url, annotations in [(clean, "[]"), (annotated, box)]:
+            response = self.client.post(url, data=dict(csrf=token, original="[]", annotations=annotations))
+            self.assertEqual(response.status_code, 302, response.get_data(as_text=True))
+        self.assertEqual(self.client.post(annotated, data=dict(
+            csrf=token, original="[]", annotations=box,
+        )).status_code, 409)
+        response = self.client.get(dataset_url + "/export")
+        self.addCleanup(response.close)
+        self.assertEqual(response.status_code, 200)
+        with ZipFile(io.BytesIO(response.data)) as archive:
+            train_label, = [name for name in archive.namelist() if name.startswith("labels/train/")]
+            val_label, = [name for name in archive.namelist() if name.startswith("labels/val/")]
+            self.assertEqual(archive.read(train_label), b"0 0.50000000 0.50000000 0.50000000 0.50000000\n")
+            self.assertEqual(archive.read(val_label), b"")
+            self.assertEqual(json.loads(archive.read("dataset.yaml"))["names"]["0"], "fibre")
+        new = self.client.post("/training", data=dict(
+            csrf=token, name="Imported membranes", machine_id="MT-002", classes="fibre, fragment",
+        )).headers["Location"]
+        imported = self.client.post(new + "/import", data=dict(
+            csrf=token, archive=(io.BytesIO(response.data), "dataset.zip"),
+        ))
+        self.assertEqual(imported.status_code, 302, imported.get_data(as_text=True))
+        self.assertIn(b"2 images", self.client.get(new).data)
+        reexport = self.client.get(new + "/export")
+        self.addCleanup(reexport.close)
+        self.assertEqual(reexport.status_code, 200)
+        researcher = self.app.test_client()
+        self.login(browser=researcher)
+        self.assertEqual(researcher.get(dataset_url + "/export").status_code, 403)
+
+
+if __name__ == "__main__":
+    unittest.main()

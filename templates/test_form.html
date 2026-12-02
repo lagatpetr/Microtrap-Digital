@@ -1,0 +1,41 @@
+{% extends 'base.html' %}
+{% block title %}{{ 'Edit draft' if sample_id else 'New Water Test' }}{% endblock %}
+{% block content %}
+<div class="page-heading">
+    <div><h1>{{ 'Edit draft' if sample_id else 'New water test' }}</h1>
+    <p>{{ sample_id or 'A unique sample ID is assigned when you save.' }}</p></div>
+    <a href="{{ url_for('research.history') }}">Research history</a>
+</div>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+<form method="post" class="card">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <div class="form-grid">
+        {% if sample_id %}
+            <p class="full"><strong>Machine</strong> {{ machine }}</p>
+        {% else %}
+            <label class="full">Machine ID
+                <select name="machine_id" required>
+                {% for candidate in machines %}
+                <option{% if candidate == machine %} selected{% endif %}>{{ candidate }}</option>
+                {% endfor %}
+                </select>
+            </label>
+        {% endif %}
+        {% for key, label, kind, limit in fields %}
+        <label{% if kind == 'textarea' %} class="full"{% endif %}>{{ label }}
+            {% if kind == 'textarea' %}
+                <textarea name="{{ key }}" maxlength="{{ limit }}" rows="4">{{ values.get(key, '') }}</textarea>
+            {% else %}
+                <input type="{{ kind }}" name="{{ key }}" value="{{ values.get(key, '') }}"
+                       {% if kind == 'number' %}min="0" step="any" max="1000000000"{% endif %}
+                       {% if kind == 'text' %}maxlength="{{ limit }}"{% endif %}>
+            {% endif %}
+        </label>
+        {% endfor %}
+    </div>
+    <div class="actions form-actions">
+        <button class="secondary" name="intent" value="draft">Save draft</button>
+        <button name="intent" value="complete">Complete test</button>
+    </div>
+</form>
+{% endblock %}

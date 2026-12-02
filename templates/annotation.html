@@ -1,0 +1,41 @@
+{% extends 'base.html' %}
+{% block title %}Review Training Image{% endblock %}
+{% block head %}<script src="{{ url_for('static', filename='annotation.js') }}" defer></script>{% endblock %}
+{% block content %}
+<div class="page-heading"><div><h1>{{ image.name }}</h1><p>{{ image.split }} · {{ image.width }} × {{ image.height }} px</p></div>
+<a href="{{ url_for('training.dataset', dataset_id=dataset.id) }}">Back to dataset</a></div>
+<form method="post" id="annotation-form">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="original" value="{{ image.annotations }}">
+    <input type="hidden" name="annotations" value="{{ image.annotations }}">
+    <div class="camera-grid">
+        <section class="card">
+            <h2>Membrane photograph</h2>
+            <div class="annotation-board" id="annotation-board">
+                <img src="{{ url_for('training.annotate', dataset_id=dataset.id, image_id=image.id, jpeg=1) }}"
+                     width="{{ image.width }}" height="{{ image.height }}" alt="Membrane photograph for annotation" draggable="false">
+                <div id="overlay" class="annotation-overlay"></div>
+            </div>
+            <p>Drag across the image to add a box. Use coordinates to refine the box or add one by keyboard.</p>
+        </section>
+        <section class="card stack">
+            <h2>Bounding boxes</h2>
+            <label>Selected box<select id="box-selection"><option value="">New box</option></select></label>
+            <label>Particle class<select id="category">
+                {% for category in classes %}<option value="{{ loop.index0 }}">{{ category|capitalize }}</option>{% endfor %}
+            </select></label>
+            <div class="form-grid">
+                {% for field, label in [('x1', 'Left'), ('y1', 'Top'), ('x2', 'Right'), ('y2', 'Bottom')] %}
+                <label>{{ label }} (%)<input id="{{ field }}" type="number" min="0" max="100" step="any"></label>
+                {% endfor %}
+            </div>
+            <div class="actions">
+                <button type="button" class="secondary" id="apply-box">Apply box</button>
+                <button type="button" class="secondary" id="delete-box" disabled>Delete selected box</button>
+            </div>
+            <p id="annotation-feedback" role="status">Save an empty review for a clean membrane image.</p>
+            <button>Save review</button>
+        </section>
+    </div>
+</form>
+{% endblock %}

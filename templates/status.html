@@ -1,0 +1,6 @@
+{% extends 'base.html' %}
+{% block title %}{{ page }}{% endblock %}
+{% block content %}
+<div class="page-heading"><h1>{{ page }}</h1></div>
+<section class="card"><h2>{{ message }}</h2>{% if detail %}<p>{{ detail }}</p>{% endif %}</section>
+{% endblock %}

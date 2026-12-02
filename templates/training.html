@@ -1,0 +1,25 @@
+{% extends 'base.html' %}
+{% block title %}AI Training Studio{% endblock %}
+{% block content %}
+<div class="page-heading"><div><h1>AI Training Studio</h1><p>Prepare labelled membrane photographs and record model evaluations.</p></div></div>
+<div class="workspace-grid">
+    <section class="card">
+        <h2>Datasets</h2>
+        <ul class="records">
+        {% for dataset in datasets %}
+            <li><a href="{{ url_for('training.dataset', dataset_id=dataset.id) }}">{{ dataset.name }}</a><span>{{ dataset.machine_id }}</span></li>
+        {% else %}<li>No datasets created.</li>{% endfor %}
+        </ul>
+    </section>
+    <form class="card stack" method="post">
+        <h2>Create dataset</h2>
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <label>Name<input name="name" required maxlength="100"></label>
+        <label>Machine
+            <select name="machine_id" required>{% for item in g.machines|sort %}<option>{{ item }}</option>{% endfor %}</select>
+        </label>
+        <label>Particle classes, comma separated<input name="classes" required maxlength="1000" value="{{ default_classes }}"></label>
+        <button>Create dataset</button>
+    </form>
+</div>
+{% endblock %}

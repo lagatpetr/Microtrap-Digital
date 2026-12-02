@@ -3,6 +3,8 @@ __pycache__/
 *.pyc
 .env
 .venv/
+.venv-*/
+instance/
 venv/
 .vscode/
 *.log
@@ -10,3 +12,7 @@ venv/
 *.elf
 *.hex
 .DS_Store
+runs/
+*.pt
+*.pth
+*.onnx

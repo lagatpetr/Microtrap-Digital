@@ -1,0 +1,11 @@
+<ul class="records">
+{% for report in reports %}
+    <li><div><a href="{{ url_for('research.read_report', report_id=report.id) }}">{{ report.title|default('Water sample screening report') }}</a>
+            <small class="identifier">{{ report.id }}</small></div>
+        <time datetime="{{ report.created_at|iso_timestamp }}"></time>
+        <a href="{{ url_for('research.read_report', report_id=report.id, file='download') }}">Download PDF</a>
+    </li>
+{% else %}
+    <li>No reports generated.</li>
+{% endfor %}
+</ul>

@@ -1,0 +1,81 @@
+{% extends 'base.html' %}
+{% block title %}{{ dataset.name }}{% endblock %}
+{% block content %}
+<div class="page-heading">
+    <div><h1>{{ dataset.name }}</h1><p>{{ dataset.machine_id }} · {{ images|length }} images</p></div>
+    <div class="actions">
+        <a href="{{ url_for('training.studio') }}">All datasets</a>
+        <a class="button" href="{{ url_for('training.export', dataset_id=dataset.id) }}">Export YOLO ZIP</a>
+    </div>
+</div>
+<div class="workspace-grid">
+    <section class="card">
+        <h2>Images and annotations</h2>
+        <p>{% for split in splits %}{{ split|capitalize }} {{ split_counts[split] }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
+        <ul class="records">
+            {% for image in images %}
+            <li><a href="{{ url_for('training.annotate', dataset_id=dataset.id, image_id=image.id) }}">{{ image.name }}</a>
+                <span>{{ image.split }}</span><span class="badge">{{ 'Reviewed' if image.reviewed else 'Needs review' }}</span></li>
+            {% else %}<li>No photographs in this dataset.</li>{% endfor %}
+        </ul>
+    </section>
+    <form class="card stack" method="post" enctype="multipart/form-data" action="{{ url_for('training.add_image', dataset_id=dataset.id) }}">
+        <h2>Add image</h2>
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <label>JPEG or PNG file<input type="file" accept="image/jpeg,image/png" name="photo"></label>
+        {% if photos %}
+        <label>Or import an evidence photograph
+            <select name="photo_id"><option value="">Choose photograph</option>
+            {% for photo in photos %}<option value="{{ photo.id }}">{{ photo.sample_id or 'Unassociated' }} · {{ photo.id[:8] }}</option>{% endfor %}</select>
+        </label>
+        {% endif %}
+        <label>Display name (optional)<input name="name" maxlength="100"></label>
+        <label>Source group<input name="group" maxlength="100" aria-describedby="group-note"></label>
+        <p id="group-note">Use the same group for related photographs. Sample evidence uses its sample ID as the group.</p>
+        <label>Split<select name="split">{% for split in splits %}<option>{{ split }}</option>{% endfor %}</select></label>
+        <button>Add image</button>
+    </form>
+</div>
+<form class="card stack spaced" method="post" enctype="multipart/form-data" action="{{ url_for('training.import_dataset', dataset_id=dataset.id) }}">
+    <h2>Import labelled YOLO dataset</h2>
+    <p>Use a ZIP with matching class names and up to 100 images. Include source groups for related images.</p>
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <label>YOLO dataset ZIP<input type="file" name="archive" accept=".zip,application/zip" required></label>
+    <button>Import ZIP</button>
+</form>
+<div class="workspace-grid">
+    <section class="card">
+        <h2>Reviewed boxes by class</h2>
+        <dl class="details">
+            {% for name in classes %}<div><dt>{{ name|capitalize }}</dt><dd>{{ stats[loop.index0] }}</dd></div>{% endfor %}
+        </dl>
+    </section>
+    <section class="card">
+        <h2>Model candidates</h2>
+        <ul class="records">
+        {% for model, metrics in models %}
+            <li><details>
+                <summary>{{ model.version }} · mAP50–95 {{ metrics.val['mAP50-95']|round(3) }}</summary>
+                <p>{{ model.provenance }} · {{ model.license }} · {{ model.input_size }} px</p>
+                <p class="identifier">SHA-256 {{ model.artifact_sha256 }}</p>
+                <pre class="metrics-json">{{ metrics|tojson(indent=2) }}</pre>
+            </details></li>
+        {% else %}<li>No model candidates registered.</li>{% endfor %}
+        </ul>
+    </section>
+</div>
+<form class="card stack spaced" method="post" action="{{ url_for('training.register_model', dataset_id=dataset.id) }}">
+    <h2>Register an evaluated model candidate</h2>
+    <p>Record metrics from the external training run and keep the trusted artifact in your model storage.</p>
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <div class="form-grid">
+        <label>Version<input name="version" required maxlength="64"></label>
+        <label>License<input name="license" required maxlength="100"></label>
+        <label>Model source<input name="provenance" required maxlength="400"></label>
+        <label>Input image size (px)<input name="input_size" type="number" min="32" max="4096" required></label>
+        <label class="full">ONNX SHA-256<input name="sha256" required minlength="64" maxlength="64"></label>
+        <label class="full">Evaluation JSON<textarea rows="5" name="metrics" required></textarea></label>
+    </div>
+    <button>Register candidate</button>
+</form>
+{% endblock %}
