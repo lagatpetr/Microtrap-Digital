@@ -17,6 +17,8 @@ const char* SERVER =
 
 const char* AP_NAME = "Microtrap-Digital";
 const char* AP_PASSWORD = "12345678";
+// Increment only when an upgrade needs the operator to confirm Wi-Fi again.
+constexpr uint8_t WIFI_SETUP_VERSION = 1;
 
 const int FLASH_LED = 4;
 
@@ -25,6 +27,7 @@ String machineID = "MT-001";
 Preferences preferences;
 
 bool cameraReady = false;
+bool cloudConnected = false;
 framesize_t captureSize = FRAMESIZE_VGA;
 String previewToken;
 String lastAttemptedCommand;
@@ -90,117 +93,86 @@ bool validMachineID(String value) {
 // WIFI MANAGER
 // ========================================
 
-void setupWiFi(bool forcePortal = false) {
-
-    preferences.begin("microdigital", false);
-
-    lastAttemptedCommand = preferences.getString("last-command", "");
-
-    machineID = preferences.getString(
-        "machine", "MT-001"
-    );
-
-    bool configured = preferences.getBool(
-        "configured", false
-    );
-
-    WiFiManager wm;
-
-    WiFiManagerParameter machineParameter(
-        "machine",
-        "Machine ID",
-        machineID.c_str(),
-        32
-    );
-
-    wm.addParameter(&machineParameter);
-
-    wm.setTitle("Microtrap Digital");
-
-    wm.setConnectTimeout(30);
-
-    wm.setConfigPortalTimeout(300);
-
-    Serial.println();
-    Serial.println("==============================");
-    Serial.println("MICROTRAP DIGITAL WIFI SETUP");
-    Serial.println("==============================");
-    Serial.println("Hotspot: Microtrap-Digital");
-    Serial.println("Password: 12345678");
-    Serial.println("Portal: http://192.168.4.1");
-
-    bool connected;
-
-    if (forcePortal || !configured) {
-
-        connected = wm.startConfigPortal(
-            AP_NAME,
-            AP_PASSWORD
-        );
-
-    } else {
-
-        connected = wm.autoConnect(
-            AP_NAME,
-            AP_PASSWORD
-        );
-    }
-
-    if (!connected) {
-
-        Serial.println("WiFi connection failed.");
-
+void setupWiFi(bool forcePortal) {
+    bool needsSetup = true;
+    if (preferences.begin("microdigital", false)) {
+        lastAttemptedCommand = preferences.getString("last-command", "");
+        machineID = preferences.getString("machine", "MT-001");
+        needsSetup = preferences.getUChar("wifi-setup-ver", 0) != WIFI_SETUP_VERSION;
         preferences.end();
-
-        delay(3000);
-
-        ESP.restart();
-        return;
     }
-
-    machineID = machineParameter.getValue();
-
-    machineID.trim();
-    machineID.toUpperCase();
-
     if (!validMachineID(machineID)) {
-
-        Serial.println("Invalid Machine ID.");
-        Serial.println("Send W to configure again.");
-
         machineID = "MT-001";
     }
 
-    preferences.putString(
-        "machine",
-        machineID
-    );
+    WiFi.mode(WIFI_STA);
+    WiFi.setMinSecurity(WIFI_AUTH_OPEN);
+    WiFi.setAutoReconnect(false);
+    if (forcePortal || needsSetup) {
+        // Stop the current association so the setup hotspot can start on its own channel.
+        // Keep the saved network in flash if the operator leaves the portal without saving.
+        if (WiFi.status() == WL_CONNECTED) {
+            WiFi.disconnect(false, false, 1000);
+        }
+    }
 
-    preferences.putBool(
-        "configured",
-        true
-    );
+    bool savedInPortal = false;
+    bool connected;
+    {
+        WiFiManagerParameter machineParameter("machine", "Machine ID", machineID.c_str(), 32);
+        WiFiManager wm;
+        wm.addParameter(&machineParameter);
+        wm.setTitle("Microtrap Digital");
+        wm.setConnectTimeout(15);
+        wm.setSaveConnectTimeout(20);
+        wm.setConfigPortalTimeout(300);
+        wm.setAPStaticIPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1),
+                               IPAddress(255, 255, 255, 0));
+        wm.setAPCallback([](WiFiManager*) {
+            Serial.printf("Setup hotspot: %s | Password: %s\n", AP_NAME, AP_PASSWORD);
+            Serial.println("Join the hotspot and open http://192.168.4.1");
+        });
+        wm.setSaveConfigCallback([&savedInPortal]() { savedInPortal = true; });
 
-    preferences.end();
+        if (forcePortal || needsSetup) {
+            Serial.println("Opening Wi-Fi setup.");
+            connected = wm.startConfigPortal(AP_NAME, AP_PASSWORD);
+        } else {
+            Serial.println("Trying saved Wi-Fi. Send W to change networks.");
+            connected = wm.autoConnect(AP_NAME, AP_PASSWORD);
+        }
 
+        if (connected && savedInPortal) {
+            String updatedID = machineParameter.getValue();
+            updatedID.trim();
+            updatedID.toUpperCase();
+            if (!validMachineID(updatedID)) {
+                Serial.printf("Invalid Machine ID. Keeping %s. Send W to try again.\n", machineID.c_str());
+            } else if (preferences.begin("microdigital", false)) {
+                if (preferences.putString("machine", updatedID) == updatedID.length() &&
+                    preferences.putUChar("wifi-setup-ver", WIFI_SETUP_VERSION) == sizeof(uint8_t)) {
+                    machineID = updatedID;
+                } else {
+                    Serial.println("Unable to save the Machine ID and setup status.");
+                }
+                preferences.end();
+            } else {
+                Serial.println("Unable to open saved device settings.");
+            }
+        }
+    }
+
+    WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
+    if (!connected || WiFi.status() != WL_CONNECTED) {
+        Serial.println("Wi-Fi setup ended without a connection. Retrying saved Wi-Fi. Send W to reopen setup.");
+        WiFi.begin();
+        return;
+    }
 
-    Serial.println();
-    Serial.println("==============================");
-    Serial.println("WIFI CONNECTED");
-    Serial.println("==============================");
-
-    Serial.print("Network: ");
-    Serial.println(WiFi.SSID());
-
-    Serial.print("IP Address: ");
-    Serial.println(WiFi.localIP());
-
-    Serial.print("Machine ID: ");
-    Serial.println(machineID);
-
-    Serial.print("Server: ");
-    Serial.println(SERVER);
+    Serial.printf("Wi-Fi connected: %s | IP: %s | Signal: %ld dBm\n",
+                  WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(), static_cast<long>(WiFi.RSSI()));
+    Serial.printf("Machine ID: %s | Render: %s\n", machineID.c_str(), SERVER);
 }
 
 
@@ -332,8 +304,11 @@ int post(const String& path, const char* contentType, const uint8_t* payload,
         *response = http.getString();
     }
     http.end();
-    if (status != 200) {
-        Serial.printf("POST %s returned %d\n", path.c_str(), status);
+    if (status < 0) {
+        Serial.printf("POST %s could not reach Render (%d: %s).\n", path.c_str(), status,
+                      HTTPClient::errorToString(status).c_str());
+    } else if (status != 200) {
+        Serial.printf("POST %s returned HTTP %d\n", path.c_str(), status);
     }
     return status;
 }
@@ -490,6 +465,10 @@ void sendPendingResult() {
 }
 
 void sendHeartbeat() {
+    if (WiFi.status() != WL_CONNECTED) {
+        cloudConnected = false;
+        return;
+    }
     JsonDocument heartbeat;
     heartbeat["machine_id"] = machineID;
     heartbeat["role"] = "camera";
@@ -501,14 +480,21 @@ void sendHeartbeat() {
     unsigned long started = millis();
     int status = postJSON("/api/heartbeat", heartbeat, &response);
     if (status != 200) {
+        cloudConnected = false;
         return;
+    }
+    JsonDocument reply;
+    if (deserializeJson(reply, response) || !(reply["ok"] | false) ||
+        machineID != (reply["machine_id"] | "")) {
+        cloudConnected = false;
+        Serial.println("Render heartbeat was not confirmed. Check for a Wi-Fi browser sign-in page.");
+        return;
+    }
+    if (!cloudConnected) {
+        Serial.printf("Render heartbeat accepted for %s (HTTP 200).\n", machineID.c_str());
+        cloudConnected = true;
     }
     previewAnnounced = previewConfirmed;
-    JsonDocument reply;
-    if (deserializeJson(reply, response)) {
-        Serial.println("Invalid heartbeat response.");
-        return;
-    }
     JsonObjectConst command = reply["command"].as<JsonObjectConst>();
     if (!command.isNull()) {
         startCommand(command, started);
@@ -546,8 +532,7 @@ void setup() {
     }
 
     Serial.println("Microtrap Digital | ESP32-CAM");
-    WiFi.mode(WIFI_STA);
-    setupWiFi();
+    setupWiFi(false);
     cameraReady = setupCamera();
     sendHeartbeat();
     lastHeartbeat = millis();
@@ -558,6 +543,7 @@ void loop() {
         char command = Serial.read();
         if (command == 'W' || command == 'w') {
             setFlashlight(false);
+            cloudConnected = false;
             clearPending();
             previewConfirmed = false;
             previewAnnounced = false;
@@ -573,6 +559,7 @@ void loop() {
     }
 
     if (WiFi.status() != WL_CONNECTED) {
+        cloudConnected = false;
         setFlashlight(false);
         if (millis() - lastReconnect >= RECONNECT_INTERVAL) {
             lastReconnect = millis();
