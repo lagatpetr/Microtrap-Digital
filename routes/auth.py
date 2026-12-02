@@ -1,16 +1,19 @@
 import re
 import secrets
 from functools import wraps
+from time import time
 
 import click
-from flask import Blueprint, abort, current_app, g, redirect, render_template, request, session, url_for
-from sqlalchemy import select
+from flask import Blueprint, abort, current_app, flash, g, redirect, render_template, request, session, url_for
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from models import Assignment, User, database
+from models import AccessRequest, Assignment, User, database
 
 bp = Blueprint("auth", __name__)
 MACHINE_PATTERN = re.compile(r"[A-Z0-9_-]{1,32}")
+USERNAME_PATTERN = re.compile(r"[a-z0-9_.@-]{1,80}")
 DUMMY_PASSWORD = generate_password_hash(secrets.token_hex(20))
 
 
@@ -62,6 +65,16 @@ def assigned(machine):
         abort(404, "Machine or record unavailable.")
 
 
+def registration_available():
+    return bool(current_app.config["DATABASE_URL"] or not current_app.config["REQUIRE_PERSISTENT_RESEARCH"])
+
+
+def start_session(username):
+    session.clear()
+    session["username"] = username
+    session.permanent = True
+
+
 @bp.route("/login", methods=["GET", "POST"])
 def login():
     if g.user:
@@ -74,12 +87,135 @@ def login():
             user = db.get(User, username)
         password_hash = user.password_hash if user else DUMMY_PASSWORD
         if len(password) <= 256 and check_password_hash(password_hash, password) and user:
-            session.clear()
-            session["username"] = user.username
-            session.permanent = True
+            start_session(user.username)
             return redirect(url_for("home"))
         return render_template("login.html", error="Check your username and password."), 401
     return render_template("login.html")
+
+
+@bp.route("/register", methods=["GET", "POST"])
+def register():
+    if g.user:
+        return redirect(url_for("auth.settings"))
+    if not registration_available():
+        abort(503, "Account registration requires persistent workspace storage.")
+    if request.method == "GET":
+        return render_template("register.html")
+    verify_csrf()
+    username = request.form.get("username", "").strip().lower()
+    password = request.form.get("password", "")
+    if not USERNAME_PATTERN.fullmatch(username):
+        return render_template("register.html", error="Use up to 80 letters, numbers, dots, underscores, @ or hyphens."), 422
+    if not 12 <= len(password) <= 256:
+        return render_template("register.html", username=username, error="Use a password of at least 12 characters."), 422
+    if password != request.form.get("confirm_password"):
+        return render_template("register.html", username=username, error="The passwords don't match."), 422
+    try:
+        with database() as db:
+            db.add(User(username=username, role="researcher", password_hash=generate_password_hash(password)))
+    except IntegrityError:
+        return render_template("register.html", username=username, error="This username is already in use."), 409
+    start_session(username)
+    return redirect(url_for("auth.settings"))
+
+
+@bp.get("/settings")
+@signed_in
+def settings():
+    with database() as db:
+        requests = db.scalars(select(AccessRequest).where(AccessRequest.username == g.user.username)
+                              .order_by(AccessRequest.requested_at.desc())).all()
+    return render_template("settings.html", access_requests=requests)
+
+
+@bp.post("/settings/machine-access")
+@signed_in
+def request_access():
+    if g.user.role != "researcher":
+        abort(403, "Machine access requests are for researchers.")
+    machine = machine_id(request.form.get("machine_id"))
+    if not machine:
+        flash("Enter a valid Machine ID.", "error")
+    elif machine in g.machines:
+        flash("You already have access to this machine.")
+    else:
+        try:
+            with database() as db:
+                managed = db.scalar(select(Assignment.username).join(User, User.username == Assignment.username)
+                                    .where(Assignment.machine_id == machine, User.role == "technician").limit(1))
+                if not managed:
+                    flash("This machine has no technician who can approve access. Check the ID with your technician.", "error")
+                    return redirect(url_for("auth.settings"))
+                previous = db.get(AccessRequest, (g.user.username, machine))
+                if not previous:
+                    db.add(AccessRequest(username=g.user.username, machine_id=machine,
+                                         status="pending", requested_at=time()))
+                elif previous.status == "declined":
+                    db.execute(update(AccessRequest).where(
+                        AccessRequest.username == g.user.username, AccessRequest.machine_id == machine,
+                        AccessRequest.status == "declined",
+                    ).values(status="pending", requested_at=time()))
+        except IntegrityError:
+            # A concurrent submission already created the request.
+            pass
+        flash("Your request is waiting for technician approval.")
+    return redirect(url_for("auth.settings"))
+
+
+@bp.get("/admin/users")
+@signed_in
+def manage_users():
+    if g.user.role != "technician":
+        abort(403, "Technician access required.")
+    with database() as db:
+        requests = db.scalars(select(AccessRequest).where(AccessRequest.machine_id.in_(g.machines),
+                                                         AccessRequest.status == "pending")
+                              .order_by(AccessRequest.requested_at)).all()
+        researchers = db.execute(select(Assignment.username, Assignment.machine_id)
+                                 .join(User, User.username == Assignment.username)
+                                 .where(Assignment.machine_id.in_(g.machines), User.role == "researcher")
+                                 .order_by(Assignment.machine_id, Assignment.username)).all()
+    return render_template("manage_users.html", access_requests=requests, researchers=researchers)
+
+
+@bp.post("/admin/users/access")
+@signed_in
+def resolve_access():
+    if g.user.role != "technician":
+        abort(403, "Technician access required.")
+    machine = machine_id(request.form.get("machine_id"))
+    assigned(machine)
+    username = request.form.get("username", "").strip().lower()
+    decision = request.form.get("decision")
+    if not USERNAME_PATTERN.fullmatch(username) or decision not in {"approve", "decline"}:
+        abort(400, "Choose a valid access request and decision.")
+    with database() as db:
+        user = db.get(User, username)
+        if not user or user.role != "researcher":
+            abort(404, "Access request unavailable.")
+        result = db.execute(update(AccessRequest).where(
+            AccessRequest.username == username, AccessRequest.machine_id == machine,
+            AccessRequest.status == "pending",
+        ).values(status="approved" if decision == "approve" else "declined"))
+        if result.rowcount == 1 and decision == "approve":
+            add_assignment(db, username, machine)
+    if result.rowcount == 1:
+        flash("Access approved." if decision == "approve" else "Request declined.")
+    else:
+        flash("This request has already been reviewed.")
+    return redirect(url_for("auth.manage_users"))
+
+
+def add_assignment(db, username, machine):
+    if db.get(Assignment, (username, machine)):
+        return
+    try:
+        with db.begin_nested():
+            db.add(Assignment(username=username, machine_id=machine))
+            db.flush()
+    except IntegrityError:
+        if not db.get(Assignment, (username, machine)):
+            raise
 
 
 @bp.post("/logout")
@@ -96,11 +232,11 @@ def logout():
 @click.password_option()
 def create_user(username, role, machines, password):
     """Create a researcher or technician and assign one or more machines."""
-    if current_app.config["REQUIRE_PERSISTENT_RESEARCH"] and not current_app.config["DATABASE_URL"]:
+    if not registration_available():
         raise click.ClickException("Set a persistent DATABASE_URL before creating workspace accounts.")
     username = username.strip().lower()
     normalized = {machine_id(value) for value in machines}
-    if not re.fullmatch(r"[a-z0-9_.@-]{1,80}", username) or None in normalized:
+    if not USERNAME_PATTERN.fullmatch(username) or None in normalized:
         raise click.ClickException("Invalid username or Machine ID.")
     if not 12 <= len(password) <= 256:
         raise click.ClickException("Use a password between 12 and 256 characters.")
@@ -123,6 +259,7 @@ def assign_machine(username, machine):
     with database() as db:
         if not machine or not db.get(User, username):
             raise click.ClickException("Unknown account or invalid Machine ID.")
-        if not db.get(Assignment, (username, machine)):
-            db.add(Assignment(username=username, machine_id=machine))
+        db.execute(update(AccessRequest).where(AccessRequest.username == username,
+                                               AccessRequest.machine_id == machine).values(status="approved"))
+        add_assignment(db, username, machine)
     click.echo(f"Assigned {machine} to {username}.")

@@ -11,12 +11,13 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 export SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
-flask --app app auth create-user researcher --machine MT-001
 flask --app app auth create-user technician --role technician --machine MT-001
 python app.py
 ```
 
-Open `http://localhost:8000`. The CLI prompts for a password of at least 12 characters. Repeat `--machine` to assign multiple cameras, or use `flask --app app auth assign-machine USERNAME MACHINE_ID` later. Accounts can access records for their assigned machines. Technicians can also manage training datasets and register evaluated model candidates. The public dashboard displays camera connectivity. Camera controls, images, reports and all research records require a signed-in, assigned account.
+Open `http://localhost:8000`. The CLI creates the first technician account and prompts for a password of at least 12 characters. Repeat `--machine` to assign multiple cameras, or use `flask --app app auth assign-machine USERNAME MACHINE_ID` later.
+
+Researchers select **Create account**, then enter their Machine ID under **Settings → Request machine access**. The technician signs in and opens **User Management** to approve the request for an assigned machine. Public sign-up always creates a researcher account. Technicians can also manage training datasets and register evaluated model candidates. The public dashboard displays camera connectivity. Camera controls, images, reports and research records require an approved machine assignment.
 
 1. Register a water test as a draft or complete it after entering the sample details. Drafts receive a permanent sample ID.
 2. From the test record, open **Capture evidence**. The camera page preselects that machine and sample.
@@ -35,7 +36,7 @@ Use the existing `microtrap-digital` web service and its repository. The build a
 | `SESSION_COOKIE_SECURE` | Defaults to enabled on Render and disabled for local HTTP. Set to `1` for other HTTPS deployments. |
 | `PORT` | HTTP port. Render provides this variable. The local default is 8000. |
 
-Create accounts against the target database using the CLI on a trusted machine with database access. On Render, set a persistent database URL before provisioning accounts. The app creates its initial schema at startup. Take a database backup before deploying future schema changes. The previous prototype kept only device state in memory. An existing camera reappears on its next heartbeat.
+Create the first technician against the target database using the CLI on a trusted machine with database access. On Render, set a persistent database URL to enable account registration. The app creates missing tables at startup, including the machine access request table. Take a database backup before deploying future schema changes. The previous connectivity prototype kept only device state in memory. An existing camera reappears on its next heartbeat.
 
 PostgreSQL stores original evidence JPEGs, generated PDFs, uploaded training images, and their metadata. This keeps records and files together across Render restarts and backups. Storage use grows with every original, training upload, and report version. Include those files when sizing and backing up the database. Preview uses a bounded in-memory cache with one frame per active machine. The app discards preview frames after nine seconds and never adds them to a report. If the cloud storage allocation is limited, use it with a small prototype workload.
 

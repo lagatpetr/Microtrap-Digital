@@ -11,4 +11,22 @@
         <div><dt>AI detection</dt><dd>Unconfigured</dd></div>
     </dl>
 </section>
+{% if g.user.role == 'researcher' %}
+<section class="card spaced">
+    <h2>Request machine access</h2>
+    <p>Enter the Machine ID provided by your technician.</p>
+    <form class="stack" method="post" action="{{ url_for('auth.request_access') }}">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <label>Machine ID<input name="machine_id" placeholder="MT-001" required maxlength="32" spellcheck="false"></label>
+        <button>Request access</button>
+    </form>
+    {% if access_requests %}
+    <ul class="records spaced" aria-label="Machine access requests">
+        {% for access in access_requests %}
+        <li><strong>{{ access.machine_id }}</strong><span class="badge {{ access.status }}">{{ access.status|capitalize }}</span></li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+</section>
+{% endif %}
 {% endblock %}

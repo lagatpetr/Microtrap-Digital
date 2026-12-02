@@ -78,6 +78,8 @@ def get_test(db, sample_id):
 @bp.route("/tests/<sample_id>/edit", methods=["GET", "POST"])
 @signed_in
 def test_form(sample_id=None):
+    if not sample_id and not g.machines and request.method == "GET":
+        return redirect(url_for("auth.settings"))
     with database() as db:
         test = get_test(db, sample_id) if sample_id else None
         if test and test.status == "completed":

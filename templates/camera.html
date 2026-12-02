@@ -60,6 +60,6 @@
     </section>
 </div>
 {% else %}
-<p class="empty">No machines are assigned to this account.</p>
+<p class="empty">No machines are assigned to this account. <a href="{{ url_for('auth.settings') }}">Request machine access</a>.</p>
 {% endif %}
 {% endblock %}

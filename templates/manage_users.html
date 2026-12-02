@@ -1,0 +1,31 @@
+{% extends 'base.html' %}
+{% block title %}User Management{% endblock %}
+{% block content %}
+<div class="page-heading"><div><h1>User management</h1><p>Manage researcher access to your assigned machines.</p></div></div>
+<section class="card">
+    <h2>Pending access requests</h2>
+    <ul class="records">
+        {% for access in access_requests %}
+        <li>
+            <div><strong>{{ access.username }}</strong><small class="identifier">{{ access.machine_id }}</small></div>
+            <time datetime="{{ access.requested_at|iso_timestamp }}"></time>
+            <form method="post" action="{{ url_for('auth.resolve_access') }}" class="actions">
+                <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+                <input type="hidden" name="username" value="{{ access.username }}">
+                <input type="hidden" name="machine_id" value="{{ access.machine_id }}">
+                <button name="decision" value="approve" aria-label="Approve {{ access.username }} for {{ access.machine_id }}">Approve</button>
+                <button class="secondary" name="decision" value="decline" aria-label="Decline {{ access.username }} for {{ access.machine_id }}">Decline</button>
+            </form>
+        </li>
+        {% else %}<li>No pending access requests.</li>{% endfor %}
+    </ul>
+</section>
+<section class="card spaced">
+    <h2>Researchers with access</h2>
+    <ul class="records">
+        {% for researcher in researchers %}
+        <li><strong>{{ researcher.username }}</strong><span>{{ researcher.machine_id }}</span></li>
+        {% else %}<li>No researchers assigned to your machines.</li>{% endfor %}
+    </ul>
+</section>
+{% endblock %}

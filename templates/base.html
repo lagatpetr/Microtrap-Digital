@@ -19,7 +19,10 @@
             <span>{{ g.user.username }}</span><button class="quiet" type="submit">Sign out</button>
         </form>
         {% else %}
-        <a class="button quiet" href="{{ url_for('auth.login') }}">Sign in</a>
+        <div class="actions">
+            <a class="button quiet" href="{{ url_for('auth.login') }}">Sign in</a>
+            {% if registration_available() %}<a class="button" href="{{ url_for('auth.register') }}">Create account</a>{% endif %}
+        </div>
         {% endif %}
     </div>
     {% if g.user %}
@@ -27,16 +30,25 @@
         {% set links = [
             ('home', 'Dashboard'), ('camera.camera_page', 'Live Camera'), ('research.test_form', 'New Water Test'),
             ('analysis', 'AI Analysis'), ('research.history', 'Research History'), ('research.reports', 'Reports'),
-            ('training.studio', 'AI Training Studio'), ('settings', 'Settings')
+            ('training.studio', 'AI Training Studio'), ('auth.settings', 'Settings')
         ] %}
         {% for endpoint, label in links %}
-            {% if endpoint != 'training.studio' or g.user.role == 'technician' %}
+            {% if (endpoint != 'training.studio' or g.user.role == 'technician')
+                  and (endpoint != 'research.test_form' or g.machines) %}
             <a href="{{ url_for(endpoint) }}"{% if request.endpoint == endpoint %} aria-current="page"{% endif %}>{{ label }}</a>
             {% endif %}
         {% endfor %}
+        {% if g.user.role == 'technician' %}
+        <a href="{{ url_for('auth.manage_users') }}"{% if request.endpoint == 'auth.manage_users' %} aria-current="page"{% endif %}>User Management</a>
+        {% endif %}
     </nav>
     {% endif %}
 </header>
-<main id="main">{% block content %}{% endblock %}</main>
+<main id="main">
+    {% for category, message in get_flashed_messages(with_categories=true) %}
+    <p class="{{ 'error' if category == 'error' else 'notice' }}" role="status">{{ message }}</p>
+    {% endfor %}
+    {% block content %}{% endblock %}
+</main>
 </body>
 </html>

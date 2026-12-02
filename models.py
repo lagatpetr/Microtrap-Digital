@@ -24,6 +24,14 @@ class Assignment(Base):
     machine_id: Mapped[str] = mapped_column(String(32), primary_key=True)
 
 
+class AccessRequest(Base):
+    __tablename__ = "machine_access_requests"
+    username: Mapped[str] = mapped_column(ForeignKey("users.username"), primary_key=True)
+    machine_id: Mapped[str] = mapped_column(String(32), primary_key=True, index=True)
+    status: Mapped[str] = mapped_column(String(12))
+    requested_at: Mapped[float]
+
+
 class Device(Base):
     __tablename__ = "devices"
     machine_id: Mapped[str] = mapped_column(String(32), primary_key=True)

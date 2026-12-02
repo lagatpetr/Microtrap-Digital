@@ -2,7 +2,7 @@
 {% block title %}Research History{% endblock %}
 {% block content %}
 <div class="page-heading"><div><h1>Research history</h1><p>Water tests for your assigned machines.</p></div>
-<a class="button" href="{{ url_for('research.test_form') }}">Register water test</a></div>
+{% if g.machines %}<a class="button" href="{{ url_for('research.test_form') }}">Register water test</a>{% endif %}</div>
 {% if tests %}
 <div class="card table-wrap">
 <table>

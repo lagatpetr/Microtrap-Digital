@@ -74,6 +74,7 @@ button:disabled { opacity: .46; cursor: default; }
 .badge.pending { color: #6e481a; background: #fcf1d8; }
 .empty, .error { padding: 13px 15px; border: 1px dashed var(--line); border-radius: 8px; }
 .error { color: #8a2934; background: #fbeaec; border-color: #edbec4; }
+.notice { color: var(--ink); background: #e7f5f2; border: 1px solid #c5e2dc; border-radius: 8px; padding: 10px 14px; }
 .details, .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .details, .stacked { margin: 0; }
 .details div, .stacked div { border-top: 1px solid var(--line); padding: 10px 0; }

@@ -156,6 +156,64 @@ class CameraResearchWorkflow(unittest.TestCase):
         self.assertEqual(technician.get(f"/tests/{sample}").status_code, 404)
         self.assertNotIn(FORM["title"].encode(), technician.get("/tests").data)
 
+    def test_self_registration_and_scoped_technician_approval(self):
+        visitor = self.client
+        self.assertIn(b"Create account", visitor.get("/").data)
+        visitor.get("/register")
+        with visitor.session_transaction() as session:
+            token = session["csrf"]
+        form = dict(username="New_Researcher", password="test-passphrase",
+                    confirm_password="test-passphrase", role="technician", machine_id="MT-002")
+        self.assertEqual(visitor.post("/register", data=form).status_code, 400)
+        self.assertEqual(visitor.post("/register", data={**form, "csrf": token,
+                                                        "confirm_password": "different"}).status_code, 422)
+        response = visitor.post("/register", data={**form, "csrf": token})
+        self.assertEqual(response.headers["Location"], "/settings")
+        self.assertIn(b"Researcher", visitor.get("/settings").data)
+        self.assertEqual(visitor.get("/admin/users").status_code, 403)
+        self.assertEqual(visitor.get("/api/cameras/MT-002/state").status_code, 404)
+        self.assertEqual(visitor.get("/tests/new").headers["Location"], "/settings")
+        with visitor.session_transaction() as session:
+            token = session["csrf"]
+        request_form = dict(csrf=token, machine_id="mt-002")
+        for _ in range(2):
+            self.assertEqual(visitor.post("/settings/machine-access", data=request_form).status_code, 302)
+        self.assertIn(b"Pending", visitor.get("/settings").data)
+        self.assertEqual(visitor.get("/api/cameras/MT-002/state").status_code, 404)
+        self.assertEqual(visitor.post("/admin/users/access",
+                                      data={**request_form, "username": "new_researcher",
+                                            "decision": "approve"}).status_code, 403)
+
+        cli = self.app.test_cli_runner().invoke(
+            args=["auth", "create-user", "other_tech", "--role", "technician", "--machine", "MT-001"],
+            input="test-passphrase\ntest-passphrase\n",
+        )
+        self.assertEqual(cli.exit_code, 0, cli.output)
+        other_tech = self.app.test_client()
+        other_token = self.login("other_tech", other_tech)
+        decision = dict(username="new_researcher", machine_id="MT-002", decision="approve")
+        self.assertNotIn(b"new_researcher", other_tech.get("/admin/users").data)
+        self.assertEqual(other_tech.post("/admin/users/access",
+                                         data={**decision, "csrf": other_token}).status_code, 404)
+        technician = self.app.test_client()
+        tech_token = self.login("technician", technician)
+        self.assertIn(b"new_researcher", technician.get("/admin/users").data)
+        self.assertEqual(technician.post("/admin/users/access", data=decision).status_code, 400)
+        technician.post("/admin/users/access", data={**decision, "csrf": tech_token, "decision": "decline"})
+        self.assertIn(b"Declined", visitor.get("/settings").data)
+        visitor.post("/settings/machine-access", data=request_form)
+        approve = technician.post("/admin/users/access", data={**decision, "csrf": tech_token})
+        self.assertEqual(approve.headers["Location"], "/admin/users")
+        self.assertEqual(visitor.get("/api/cameras/MT-002/state").status_code, 200)
+        self.assertEqual(visitor.get("/api/cameras/MT-001/state").status_code, 404)
+        self.assertEqual(visitor.get("/tests/new").status_code, 200)
+        self.assertIn(b"No pending access requests", technician.get("/admin/users").data)
+
+    def test_registration_requires_persistence_on_render(self):
+        self.app.config.update(REQUIRE_PERSISTENT_RESEARCH=True, DATABASE_URL="")
+        self.assertNotIn(b"Create account", self.client.get("/").data)
+        self.assertEqual(self.client.get("/register").status_code, 503)
+
     def test_preview_starts_expires_and_stops(self):
         self.csrf = self.login()
         self.heartbeat()

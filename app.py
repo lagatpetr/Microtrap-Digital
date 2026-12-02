@@ -29,7 +29,7 @@ def create_app(config=None):
     camera.init_preview(app)
     for blueprint in (auth.bp, camera.bp, research.bp, training.bp):
         app.register_blueprint(blueprint)
-    app.jinja_env.globals.update(csrf_token=auth.csrf_token)
+    app.jinja_env.globals.update(csrf_token=auth.csrf_token, registration_available=auth.registration_available)
     app.add_template_filter(camera.timestamp, "iso_timestamp")
 
     @app.get("/")
@@ -54,11 +54,6 @@ def create_app(config=None):
     def analysis():
         return render_template("status.html", page="AI Analysis", message="AI detection is not configured.",
                                detail="A microplastic-specific model must be validated on representative membrane photographs before enabling inference.")
-
-    @app.get("/settings")
-    @auth.signed_in
-    def settings():
-        return render_template("settings.html")
 
     @app.after_request
     def private_responses(response):

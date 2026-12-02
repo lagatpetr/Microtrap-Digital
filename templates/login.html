@@ -11,5 +11,6 @@
         <label>Password<input type="password" name="password" autocomplete="current-password" required maxlength="256"></label>
         <button>Sign in</button>
     </form>
+    {% if registration_available() %}<p class="spaced">New to Microtrap Digital? <a href="{{ url_for('auth.register') }}">Create an account</a>.</p>{% endif %}
 </section>
 {% endblock %}

@@ -2,8 +2,11 @@
 {% block content %}
 <div class="page-heading">
     <div><h1>Research dashboard</h1><p>Monitor camera connectivity and review water sample records.</p></div>
-    {% if g.user %}<a class="button" href="{{ url_for('research.test_form') }}">Register water test</a>{% endif %}
+    {% if g.user and g.machines %}<a class="button" href="{{ url_for('research.test_form') }}">Register water test</a>{% endif %}
 </div>
+{% if g.user and not g.machines %}
+<p class="notice">Request machine access in <a href="{{ url_for('auth.settings') }}">Settings</a> to use the camera and register water tests.</p>
+{% endif %}
 <section class="metrics" aria-label="Workspace status">
     <article class="card metric"><p>Cloud server</p><strong id="server-status">Checking…</strong></article>
     <article class="card metric"><p>Cameras online</p><strong id="camera-count">—</strong></article>
