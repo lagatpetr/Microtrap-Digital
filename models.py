@@ -104,6 +104,22 @@ class Photograph(Base):
     jpeg: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
 
 
+class ParticleAnalysis(Base):
+    __tablename__ = "particle_analyses"
+    photo_id: Mapped[str] = mapped_column(ForeignKey("photographs.id"), primary_key=True)
+    status: Mapped[str] = mapped_column(String(12), index=True)
+    queued_at: Mapped[float]
+    attempts: Mapped[int] = mapped_column(default=0)
+    lease_until: Mapped[float | None]
+    claim_id: Mapped[str | None] = mapped_column(String(32))
+    completed_at: Mapped[float | None]
+    model_version: Mapped[str | None] = mapped_column(String(80))
+    model_sha256: Mapped[str | None] = mapped_column(String(64))
+    threshold: Mapped[float | None]
+    detections: Mapped[str | None]
+    message: Mapped[str | None]
+
+
 class Report(Base):
     __tablename__ = "reports"
     id: Mapped[str] = mapped_column(String(36), primary_key=True)

@@ -1,0 +1,22 @@
+{% extends 'base.html' %}
+{% block title %}Particle Analysis{% endblock %}
+{% block content %}
+<div class="page-heading"><div><h1>Particle analysis</h1>
+    <p>New camera photographs are queued for screening automatically.</p></div>
+    <a class="button" href="{{ url_for('camera.camera_page') }}">Live Camera</a>
+</div>
+<section class="card">
+    <h2>Recent captures</h2>
+    <ul class="records">
+        {% for photo, result in captures %}
+        <li>
+            <a href="{{ url_for('analysis.view', photo_id=photo.id) }}">{{ photo.machine_id }} · <time datetime="{{ photo.received_at|iso_timestamp }}"></time></a>
+            <span>{{ photo.sample_id or 'No sample' }}</span>
+            <span class="badge {{ result.status if result else '' }}">{{ result.status|capitalize if result else 'Not queued' }}</span>
+        </li>
+        {% else %}
+        <li>No photographs available. Capture a photo from Live Camera to start.</li>
+        {% endfor %}
+    </ul>
+</section>
+{% endblock %}

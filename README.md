@@ -1,6 +1,6 @@
 # Microtrap Digital
 
-Microtrap Digital registers water samples, remotely operates an AI Thinker ESP32-CAM, stores original evidence photographs, and generates A4 water sample screening reports. AI detection is unconfigured. The main ESP32 controller is a future feature.
+Microtrap Digital registers water samples, remotely operates an AI Thinker ESP32-CAM, stores original evidence photographs, and generates A4 water sample screening reports. It can screen new captures automatically when an evaluated detector is running. The main ESP32 controller is a future feature.
 
 ## Run locally
 
@@ -89,7 +89,9 @@ The server records the image receipt timestamp in UTC. The camera journals the l
 
 ## AI detection and technician workflow
 
-The AI Analysis page reports that detection is unconfigured. Reports mark particle counts and model information unavailable. A published mangrove filter benchmark provides candidate model checkpoints and documents uncertainty about overlap between its historical splits. A separate YOLO-guided study used controlled membrane microscopy. Evaluate candidate weights and licensing terms, input optics and field of view, particle classes, and held-out performance on this camera before integrating inference. [Benchmark checkpoints](https://github.com/23Chloe/Microplastics-Identification/releases/tag/model-weights-v1) · [Dataset split provenance](https://github.com/23Chloe/Microplastics-Identification/blob/main/docs/ANNOTATION_AND_SPLIT_PROVENANCE.md) · [YOLO-guided microscopy study](https://pubs.rsc.org/ay/articlelanding/2026/ay/d6ay00142d)
+**Capture photograph** saves the original and queues screening automatically. **AI Analysis** shows each capture's status, then displays numbered boxes, class counts and detector scores when the worker finishes. Earlier captures can be queued from their analysis page. Reports include completed findings per photograph, since several views of one membrane can overlap.
+
+The project does not bundle a validated detector. Check model permissions and evaluate on held-out Microtrap membrane photographs taken under the same magnification and lighting, including clean membranes. MP-Detect publishes a compatible ONNX artifact and example bright-light and fluorescence micrographs. Compatibility with the runtime does not establish suitability for this camera or confirm polymer composition. [MP-Detect](https://github.com/Joal0816/Mp-Detect) · [YOLO-guided microscopy study](https://pubs.rsc.org/ay/articlelanding/2026/ay/d6ay00142d)
 
 1. In **AI Training Studio**, create a dataset for an assigned machine and specify the particle categories. Add JPEG or PNG files or import evidence photographs. Keep images from the same sample or source in the same split. Use independently acquired test samples.
 2. Draw and review boxes. Save an empty review for a verified clean membrane. Export the reviewed images and their labels as a YOLO ZIP. The archive needs reviewed images in both train and validation splits.
@@ -102,7 +104,16 @@ python training/train.py --base-model /path/to/trusted-model.pt \
   --epochs 50 --image-size 640 --batch-size 8 --test
 ```
 
-Register the evaluated candidate in the studio with its provenance, license, input size, ONNX SHA-256 digest, and the script’s `metrics.json`. Candidate metadata is stored in the application. Artifact storage and inference deployment are external. The current application does not activate model candidates.
+Register the evaluated candidate in the studio with its provenance, license, input size, ONNX SHA-256 digest, and the script’s `metrics.json`. The worker uses a float32, fixed-size, batch-one Ultralytics detection export with raw output shaped `[1, 4 + class count, candidates]`. Conventional YOLOv8 and YOLO11 exports support this format. Model classes must match the registered dataset in order. Keep the ONNX file on the trusted inference computer.
+
+On that computer, set `DATABASE_URL` to the same workspace database. For a computer outside Render, use the database's external URL with TLS verification. Keep the URL private. Install the optional runtime and start the worker using the registered model version and a threshold selected during validation.
+
+```sh
+pip install -r requirements-analysis.txt
+flask --app app analysis work /path/to/best.onnx --version YOUR_MODEL_VERSION --threshold YOUR_VALIDATED_THRESHOLD
+```
+
+Leave the worker running while collecting samples. It claims queued captures for the machine assigned to the model's dataset and saves results back to the workspace. The ESP32-CAM and free Render web service continue to use their existing workloads. If the worker is stopped or an evaluated model is unavailable, captures remain queued.
 
 Existing datasets can be imported from a YOLO ZIP with a root `dataset.yaml` or `data.yaml`, matching class order, images under `images/{train,val,test}`, and corresponding `labels/{train,val,test}` text files. Import allows up to 100 images and 50 MiB of uncompressed content. An optional `groups.json` maps archive image paths to source-group names. The studio exports this manifest. Assign source groups before import when multiple filenames represent the same sample. The studio treats an empty label file as a reviewed negative example and a missing label file as an image awaiting review.
 

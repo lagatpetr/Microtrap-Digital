@@ -1,0 +1,55 @@
+{% extends 'base.html' %}
+{% block title %}Capture Analysis{% endblock %}
+{% block head %}
+{% if result and result.status in ('queued', 'processing') %}
+<script src="{{ url_for('static', filename='analysis-status.js') }}" defer></script>
+{% endif %}
+{% endblock %}
+{% block content %}
+<div class="page-heading">
+    <div><h1>Capture analysis</h1><p>{{ photo.machine_id }} · <time datetime="{{ photo.received_at|iso_timestamp }}"></time></p></div>
+    <div class="actions">
+        {% if photo.sample_id %}<a href="{{ url_for('research.test_detail', sample_id=photo.sample_id) }}">Water test</a>{% endif %}
+        <a href="{{ url_for('analysis.index') }}">Recent analyses</a>
+    </div>
+</div>
+<div class="workspace-grid">
+    <section class="card">
+        <h2>{{ 'Screened photograph' if result and result.status == 'completed' else 'Original photograph' }}</h2>
+        <figure class="analysis-photo">
+            <img src="{{ url_for('analysis.annotated', photo_id=photo.id) if result and result.status == 'completed' else url_for('camera.read_photo', photo_id=photo.id) }}"
+                 alt="{{ 'Photograph with numbered boxes around suspected particles' if detections else 'Original camera photograph' }}">
+        </figure>
+        <a href="{{ url_for('camera.read_photo', photo_id=photo.id, download=1) }}">Download original JPEG</a>
+    </section>
+    <section class="card">
+        {% if result and result.status == 'completed' %}
+        <h2>Suspected particles</h2>
+        <p>{{ detections|length }} in this image · Model {{ result.model_version }} · analyzed <time datetime="{{ result.completed_at|iso_timestamp }}"></time></p>
+        {% if detections %}
+        <p>{% for category, count in counts|dictsort %}{{ category }} {{ count }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
+        <div class="table-wrap"><table>
+            <thead><tr><th>Box</th><th>Model class</th><th>Confidence</th></tr></thead>
+            <tbody>{% for item in detections %}
+                <tr><td>{{ loop.index }}</td><td>{{ item.label }}</td><td>{{ '%.1f'|format(item.confidence * 100) }}%</td></tr>
+            {% endfor %}</tbody>
+        </table></div>
+        {% else %}
+        <p>No suspects above the model threshold of {{ '%.0f'|format(result.threshold * 100) }}% in this image.</p>
+        {% endif %}
+        <p>Optical screening cannot confirm the material or determine water safety.</p>
+        {% elif result and result.status == 'processing' %}
+        <h2>Analyzing capture</h2><p>Results will appear here after the detector finishes.</p>
+        {% elif result and result.status == 'queued' %}
+        <h2>Analysis queued</h2><p>Waiting for a validated detector to process this capture.</p>
+        {% else %}
+        <h2>{{ 'Analysis failed' if result else 'No analysis yet' }}</h2>
+        <p>{{ result.message if result else 'You can queue this earlier capture for particle screening.' }}</p>
+        <form method="post" action="{{ url_for('analysis.queue', photo_id=photo.id) }}">
+            <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+            <button>{{ 'Retry analysis' if result else 'Queue analysis' }}</button>
+        </form>
+        {% endif %}
+    </section>
+</div>
+{% endblock %}

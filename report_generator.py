@@ -1,4 +1,5 @@
 import io
+from collections import Counter
 from datetime import datetime, timezone
 from xml.sax.saxutils import escape
 
@@ -28,13 +29,15 @@ STYLES = {
 }
 
 
-def default_narrative():
+def default_narrative(screened=False):
     return {
         "methodology": "Sample volume and membrane pore size are listed as recorded by the researcher. "
                        "Any evidence included below was received from the assigned ESP32-CAM. "
                        "Additional filtration and imaging details may be recorded in the observations.",
-        "interpretation": "Particle findings are unavailable. A photograph alone cannot establish a particle "
-                          "count or identify polymer composition.",
+        "interpretation": ("The findings summarize suspected particles in each screened photograph. "
+                           "Verify detections before interpreting the sample."
+                           if screened else "Particle findings are unavailable. A photograph alone cannot establish "
+                           "a particle count or identify polymer composition."),
         "recommendations": "Record the filtration procedure and image coverage. If polymer identification "
                            "is required, arrange laboratory confirmation using FTIR or Raman spectroscopy.",
         "reviewed_by": "",
@@ -64,7 +67,9 @@ def details(rows):
     return table
 
 
-def build_pdf(reference, generated_at, test, narrative, photos):
+def build_pdf(reference, generated_at, test, narrative, photos, screenings=None, annotations=None):
+    screenings = screenings or {}
+    annotations = annotations or {}
     output = io.BytesIO()
     title = "Microtrap Digital — Water Sample Screening Report"
     doc = SimpleDocTemplate(output, pagesize=A4, title=title, author="Microtrap Digital",
@@ -95,11 +100,25 @@ def build_pdf(reference, generated_at, test, narrative, photos):
                  ("Machine ID", test.machine_id), ("Researcher", test.researcher)]),
         text("Methodology", "section"), text(narrative["methodology"]),
         text("Screening findings", "section"),
-        details([("Total suspected particles", "Unavailable — analysis not performed"),
-                 ("Particle classification", "Category counts and confidence unavailable"),
-                 ("AI model version", "No active model")]),
-        text("Researcher observations", "section"), text(test.observations),
     ]
+    if screenings:
+        story.append(text("Counts are per photograph. Views of the same membrane may overlap."))
+        rows = []
+        for number in range(1, len(photos) + 1):
+            if number not in screenings:
+                rows.append((f"Figure {number}", "Screening unavailable"))
+                continue
+            version, threshold, detections = screenings[number]
+            counts = Counter(item["label"] for item in detections)
+            categories = ", ".join(f"{label} {count}" for label, count in sorted(counts.items()))
+            description = f"{len(detections)} suspected particles · {version} · threshold {threshold:.0%}"
+            rows.append((f"Figure {number}", f"{description}\n{categories}" if categories else description))
+        story.append(details(rows))
+    else:
+        story.append(details([("Total suspected particles", "Unavailable — analysis not performed"),
+                              ("Particle classification", "Category counts and confidence unavailable"),
+                              ("AI model version", "No completed screening")]))
+    story.extend([text("Researcher observations", "section"), text(test.observations)])
     if not photos:
         story.extend([text("Photographic evidence", "section"),
                       text("No photographs are associated with this sample.")])
@@ -112,6 +131,12 @@ def build_pdf(reference, generated_at, test, narrative, photos):
         if number == 1:
             figure.insert(0, text("Photographic evidence", "section"))
         story.append(KeepTogether(figure))
+        if number in annotations:
+            annotated = Image(io.BytesIO(annotations[number]), width=width * scale, height=height * scale)
+            annotated.hAlign = "LEFT"
+            story.append(KeepTogether([annotated, Spacer(1, 5),
+                                       text(f"Figure {number}. Model overlay of suspected particles", "small"),
+                                       Spacer(1, 13)]))
     story.extend([
         text("Interpretation", "section"), text(narrative["interpretation"]),
         text("Recommendations", "section"), text(narrative["recommendations"]),

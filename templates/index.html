@@ -12,7 +12,7 @@
     <article class="card metric"><p>Cameras online</p><strong id="camera-count">—</strong></article>
     {% if g.user %}
     <article class="card metric"><p>Completed water tests</p><strong>{{ test_count }}</strong></article>
-    <article class="card metric"><p>Completed analyses</p><strong>Unavailable</strong></article>
+    <article class="card metric"><p>Completed analyses</p><strong>{{ analysis_count }}</strong></article>
     {% endif %}
 </section>
 <div class="workspace-grid">
@@ -23,7 +23,7 @@
     <aside class="card">
         <h2>Equipment and analysis</h2>
         <dl class="stacked">
-            <div><dt>Active AI model</dt><dd>AI detection is not configured.</dd></div>
+            <div><dt>Last screening model</dt><dd>{{ last_model or "No completed screening" }}</dd></div>
             <div><dt>Main controller</dt><dd>Future feature</dd></div>
         </dl>
     </aside>

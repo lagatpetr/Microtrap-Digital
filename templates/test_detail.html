@@ -30,6 +30,7 @@
             <figcaption><time datetime="{{ photo.received_at|iso_timestamp }}"></time><br>
                 {{ photo.width }} × {{ photo.height }} px ·
                 <a href="{{ url_for('camera.read_photo', photo_id=photo.id, download=1) }}">Download JPEG</a>
+                · <a href="{{ url_for('analysis.view', photo_id=photo.id) }}">Analysis</a>
             </figcaption>
         </figure>
     {% endfor %}

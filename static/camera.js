@@ -110,7 +110,14 @@ if (workspace) {
                 caption.append(element("small", photo.sample_id || "No sample", "identifier"));
                 const download = element("a", "Download JPEG");
                 download.href = `${viewer.href}?download=1`;
-                caption.append(download);
+                const analysis = element("a", {
+                    queued: "Analysis queued",
+                    processing: "Analyzing capture",
+                    completed: "View analysis",
+                    failed: "Analysis failed",
+                }[photo.analysis_status] || "Analysis");
+                analysis.href = `/analysis/${photo.id}`;
+                caption.append(download, document.createTextNode(" · "), analysis);
                 figure.append(viewer, caption);
                 return figure;
             });

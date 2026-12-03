@@ -6,8 +6,8 @@ from flask import Flask, g, jsonify, render_template, request
 from sqlalchemy import func, select
 from werkzeug.exceptions import HTTPException
 
-from models import WaterTest, database, env_flag, init_db
-from routes import auth, camera, recovery, research, training
+from models import ParticleAnalysis, Photograph, WaterTest, database, env_flag, init_db
+from routes import analysis, auth, camera, recovery, research, training
 
 
 def create_app(config=None):
@@ -31,7 +31,7 @@ def create_app(config=None):
     init_db(app)
     camera.init_preview(app)
     auth.bp.cli.add_command(recovery.provision_technician)
-    for blueprint in (auth.bp, camera.bp, recovery.bp, research.bp, training.bp):
+    for blueprint in (analysis.bp, auth.bp, camera.bp, recovery.bp, research.bp, training.bp):
         app.register_blueprint(blueprint)
     app.jinja_env.globals.update(csrf_token=auth.csrf_token, registration_available=auth.registration_available)
     app.add_template_filter(camera.timestamp, "iso_timestamp")
@@ -39,6 +39,7 @@ def create_app(config=None):
     @app.get("/")
     def home():
         tests, reports, count = [], [], None
+        analysis_count, last_model = None, None
         if g.user:
             with database() as db:
                 scope = WaterTest.machine_id.in_(g.machines)
@@ -47,17 +48,17 @@ def create_app(config=None):
                 count = db.scalar(select(func.count()).select_from(WaterTest).where(
                     scope, WaterTest.status == "completed"))
                 reports = db.execute(research.report_list(scope).limit(5)).all()
-        return render_template("index.html", tests=tests, reports=reports, test_count=count)
+                completed = (select(ParticleAnalysis.model_version)
+                             .join(Photograph, Photograph.id == ParticleAnalysis.photo_id)
+                             .where(Photograph.machine_id.in_(g.machines), ParticleAnalysis.status == "completed"))
+                analysis_count = db.scalar(select(func.count()).select_from(completed.subquery()))
+                last_model = db.scalar(completed.order_by(ParticleAnalysis.completed_at.desc()).limit(1))
+        return render_template("index.html", tests=tests, reports=reports, test_count=count,
+                               analysis_count=analysis_count, last_model=last_model)
 
     @app.get("/health")
     def health():
         return jsonify(ok=True, project="Microtrap Digital", status="running")
-
-    @app.get("/analysis")
-    @auth.signed_in
-    def analysis():
-        return render_template("status.html", page="AI Analysis", message="AI detection is not configured.",
-                               detail="A microplastic-specific model must be validated on representative membrane photographs before enabling inference.")
 
     @app.after_request
     def private_responses(response):

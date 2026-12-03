@@ -12,7 +12,7 @@ from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 
-from models import Command, Device, Photograph, WaterTest, database
+from models import Command, Device, ParticleAnalysis, Photograph, WaterTest, database
 from routes.auth import assigned, machine_id, signed_in
 
 bp = Blueprint("camera", __name__)
@@ -129,7 +129,9 @@ def state(machine):
         device = db.get(Device, (machine, "camera"))
         commands = db.scalars(select(Command).where(Command.machine_id == machine)
                               .order_by(Command.created_at.desc()).limit(10)).all()
-        photos = db.scalars(select(Photograph).where(Photograph.machine_id == machine)
+        photos = db.execute(select(Photograph, ParticleAnalysis.status)
+                            .outerjoin(ParticleAnalysis, ParticleAnalysis.photo_id == Photograph.id)
+                            .where(Photograph.machine_id == machine)
                             .order_by(Photograph.received_at.desc()).limit(30)).all()
         tests = db.execute(select(WaterTest.id, WaterTest.title, WaterTest.status)
                            .where(WaterTest.machine_id == machine)
@@ -148,7 +150,7 @@ def state(machine):
         commands=[dict(id=c.id, action=ACTIONS[c.action], status=c.status,
                        message=c.message, created_at=timestamp(c.created_at)) for c in commands],
         photos=[dict(id=p.id, sample_id=p.sample_id, received_at=timestamp(p.received_at),
-                     width=p.width, height=p.height) for p in photos],
+                     width=p.width, height=p.height, analysis_status=status) for p, status in photos],
         samples=[dict(id=t.id, title=t.title, status=t.status) for t in tests],
     )
 
@@ -271,8 +273,11 @@ def upload_capture(machine, command_id):
         result = db.execute(update(Command).where(Command.id == command_id, Command.status == "pending")
                             .values(status="completed", message=f"JPEG saved ({width} × {height})."))
         if result.rowcount == 1:
+            now = time()
             db.add(Photograph(id=command.id, machine_id=machine, sample_id=command.sample_id,
-                              received_at=time(), width=width, height=height, jpeg=jpeg))
+                              received_at=now, width=width, height=height, jpeg=jpeg))
+            db.flush()
+            db.add(ParticleAnalysis(photo_id=command.id, status="queued", queued_at=now))
         elif not db.get(Photograph, command_id):
             abort(409, "Capture is no longer pending.")
     return jsonify(ok=True, id=command_id)

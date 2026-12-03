@@ -6,7 +6,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 from zipfile import ZipFile
 
@@ -16,7 +16,8 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.schema import CreateSchema, DropSchema
 
 from app import create_app
-from models import Base
+from analysis_worker import claim, finish, process_one
+from models import Base, ParticleAnalysis, database
 from report_generator import default_narrative
 
 
@@ -381,6 +382,66 @@ class CameraResearchWorkflow(unittest.TestCase):
         self.assertEqual(self.heartbeat().status_code, 403)
         self.assertEqual(self.preview("a" * 32).status_code, 403)
         self.assertTrue(self.client.get("/health").json["ok"])
+
+    def test_capture_queues_analysis_and_results_are_machine_scoped(self):
+        self.csrf = self.login()
+        sample = self.create_test()
+        self.heartbeat()
+        photo = self.queue("capture", sample)
+        self.heartbeat()
+        for _ in range(2):
+            self.assertEqual(self.capture(photo).status_code, 200)
+        self.assertEqual(self.state()["photos"][0]["analysis_status"], "queued")
+        self.assertIn(b"Waiting for a validated detector", self.client.get(f"/analysis/{photo}").data)
+        self.assertEqual(self.client.get(f"/analysis/{photo}/annotated.jpg").status_code, 404)
+        self.assertEqual(self.board.get(f"/analysis/{photo}").status_code, 302)
+        technician = self.app.test_client()
+        self.login("technician", technician)
+        self.assertEqual(technician.get(f"/analysis/{photo}").status_code, 404)
+
+        # A test double verifies the application plumbing without asserting these are real findings.
+        detector = Mock(threshold=.4)
+        detector.detect.return_value = [{"label": "fibre", "confidence": .87, "box": [.1, .2, .3, .4]}]
+        with self.app.app_context():
+            self.assertFalse(process_one(detector, "MT-002", "test-fixture", "a" * 64))
+            self.assertTrue(process_one(detector, "MT-001", "test-fixture", "a" * 64))
+            self.assertFalse(process_one(detector, "MT-001", "test-fixture", "a" * 64))
+        detector.detect.assert_called_once_with(self.evidence_bytes)
+        self.assertEqual(self.state()["photos"][0]["analysis_status"], "completed")
+        result = self.client.get(f"/analysis/{photo}")
+        self.assertIn(b"87.0%", result.data)
+        overlay = self.client.get(f"/analysis/{photo}/annotated.jpg")
+        self.assertEqual(overlay.mimetype, "image/jpeg")
+        self.assertNotEqual(overlay.data, self.evidence_bytes)
+        self.assertEqual(self.client.get(f"/photographs/{photo}").data, self.evidence_bytes)
+        response = self.client.post(f"/tests/{sample}/report",
+                                    data={**default_narrative(True), "csrf": self.csrf})
+        self.assertEqual(response.status_code, 302)
+        report = self.client.get(response.headers["Location"] + "?file=download")
+        self.assertGreaterEqual(len(re.findall(rb"/Subtype\s*/Image\b", report.data)), 2)
+
+    def test_camera_analysis_lease_can_be_reclaimed(self):
+        self.csrf = self.login()
+        self.heartbeat()
+        photo = self.queue("capture")
+        self.heartbeat()
+        self.capture(photo)
+        clock = time.time()
+        with self.app.app_context():
+            first = claim("MT-001")
+            self.assertIsNone(claim("MT-001"))
+            with patch("analysis_worker.time", return_value=clock + 301):
+                second = claim("MT-001")
+            self.assertNotEqual(first[1], second[1])
+            finish(photo, first[1], status="completed", detections="[]")
+            with database() as db:
+                self.assertEqual(db.get(ParticleAnalysis, photo).status, "processing")
+            detector = Mock(threshold=.4)
+            detector.detect.side_effect = ValueError("test failure")
+            with patch("analysis_worker.time", return_value=clock + 602):
+                with self.assertLogs("analysis_worker", level="ERROR"):
+                    self.assertTrue(process_one(detector, "MT-001", "test-fixture", "a" * 64))
+        self.assertEqual(self.state()["photos"][0]["analysis_status"], "failed")
 
     def test_technician_dataset_annotation_and_yolo_export(self):
         token = self.login("technician")

@@ -12,7 +12,7 @@
         {% else %}
         <div><dt>Assigned machines</dt><dd>{{ g.machines|sort|join(', ') or 'None' }}</dd></div>
         {% endif %}
-        <div><dt>AI detection</dt><dd>Unconfigured</dd></div>
+        <div><dt>AI detection</dt><dd><a href="{{ url_for('analysis.index') }}">View capture analyses</a></dd></div>
     </dl>
 </section>
 {% if g.user.role == 'researcher' %}

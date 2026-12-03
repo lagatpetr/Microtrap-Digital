@@ -2,6 +2,7 @@
 import argparse
 import json
 import re
+from hashlib import file_digest
 from pathlib import Path
 
 
@@ -50,8 +51,11 @@ def main():
             "mAP50": float(result.box.map50), "mAP50-95": float(result.box.map),
             "per_class": result.summary(),
         }
-    model_path = checkpoint.export(format="onnx", imgsz=args.image_size, device=args.device)
-    summary["onnx_file"] = str(Path(model_path).relative_to(run))
+    model_path = Path(checkpoint.export(format="onnx", imgsz=args.image_size, device=args.device,
+                                       dynamic=False, half=False, nms=False))
+    summary["onnx_file"] = str(model_path.relative_to(run))
+    with model_path.open("rb") as artifact:
+        summary["onnx_sha256"] = file_digest(artifact, "sha256").hexdigest()
     (run / "metrics.json").write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n")
     print(f"Evaluation and exported model saved in {run}")
 

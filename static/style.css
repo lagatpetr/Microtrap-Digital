@@ -122,3 +122,5 @@ figcaption { margin-top: 7px; font-size: .8rem; overflow-wrap: anywhere; }
 .annotation-box span { display: block; width: max-content; background: var(--navy); color: white;
     padding: 1px 4px; font-size: .74rem; }
 .metrics-json { max-width: 100%; overflow: auto; font-size: .8rem; }
+
+.analysis-photo img { aspect-ratio: auto; max-height: 72vh; }
