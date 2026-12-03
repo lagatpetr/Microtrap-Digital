@@ -17,6 +17,11 @@ if (workspace) {
     const gallery = document.getElementById("gallery");
     const buttons = [...workspace.querySelectorAll("button[data-action]")];
     const pumpButtons = [...workspace.querySelectorAll("button[data-controller]")];
+    const pumpStarts = [1, 2].map(number => ({
+        number,
+        button: document.getElementById(`start-pump-${number}`),
+        status: document.getElementById(`pump-${number}-status`),
+    }));
     const pumpConnection = document.getElementById("controller-connection");
     const pumpState = document.getElementById("controller-state");
     const pumpPairHelp = document.getElementById("controller-pair-help");
@@ -63,13 +68,13 @@ if (workspace) {
                 || (action === "stop_preview" && !device.preview_running);
         }
         const controller = state?.controller;
+        const ready = Boolean(controller?.online) && !controllerSending;
+        const canStart = ready && !controller.running_pump && controller.command_status !== "pending";
+        for (const pump of pumpStarts) {
+            pump.button.disabled = !canStart;
+        }
         for (const button of pumpButtons) {
-            const action = button.dataset.controller;
-            const stopping = action === "stop";
-            const pumping = controller?.running_pump > 0;
-            button.disabled = !controller?.online || controllerSending
-                || (!stopping && action !== "set_sample" && controller.command_status === "pending")
-                || (action.startsWith("start_") && pumping);
+            button.disabled = !ready;
         }
     }
 
@@ -89,9 +94,15 @@ if (workspace) {
         pumpConnection.textContent = controllerOnline ? "Online" : "Offline";
         pumpConnection.className = `badge ${controllerOnline ? "online" : "offline"}`;
         pumpPairHelp.hidden = !controllerOnline || Boolean(controller?.online);
+        for (const pump of pumpStarts) {
+            const active = controller?.online && controller.running_pump === pump.number;
+            const starting = controller?.online && controller.command_status === "pending"
+                && controller.action === `start_${pump.number}`;
+            const status = !controller?.online ? "Unknown" : active ? "Running" : starting ? "Starting" : "Off";
+            if (pump.status.textContent !== status) pump.status.textContent = status;
+            pump.status.className = `badge${active ? " online" : starting ? " pending" : ""}`;
+        }
         pumpState.textContent = !controller?.online ? (controllerOnline ? "Connected · keypad control" : "") : [
-            controller.running_pump ? `Pump ${controller.running_pump} running`
-                : "Pumps stopped",
             controller.sample_id ? `Keypad sample ${controller.sample_id}` : "",
             controller.command_status ? `Last command ${controller.command_status}` : "",
         ].filter(Boolean).join(" · ");
@@ -260,28 +271,38 @@ if (workspace) {
         });
     }
 
-    for (const button of pumpButtons) {
-        button.addEventListener("click", async () => {
-            const version = generation;
-            const action = button.dataset.controller;
-            controllerSending = true;
+    async function sendControllerCommand(path, payload, confirmation) {
+        if (controllerSending) return;
+        const version = generation;
+        controllerSending = true;
+        setButtons();
+        try {
+            await requestJSON(`/api/controllers/${encodeURIComponent(machine.value)}${path}`, {
+                method: "POST",
+                headers: {"Content-Type": "application/json", "X-CSRF-Token": workspace.dataset.csrf},
+                body: JSON.stringify(payload),
+            });
+            if (version === generation) pumpFeedback.textContent = confirmation;
+        } catch (error) {
+            if (version === generation) pumpFeedback.textContent = error.message;
+        } finally {
+            controllerSending = false;
             setButtons();
-            try {
-                await requestJSON(`/api/controllers/${encodeURIComponent(machine.value)}/commands`, {
-                    method: "POST",
-                    headers: {"Content-Type": "application/json", "X-CSRF-Token": workspace.dataset.csrf},
-                    body: JSON.stringify({action, sample_id: action === "set_sample" ? sample.value : null}),
-                });
-                if (version === generation) {
-                    pumpFeedback.textContent = action === "set_sample" ? "Keypad sample updated." : "Command sent.";
-                }
-            } catch (error) {
-                if (version === generation) pumpFeedback.textContent = error.message;
-            } finally {
-                controllerSending = false;
-                setButtons();
-                poll();
-            }
+            poll();
+        }
+    }
+
+    for (const pump of pumpStarts) {
+        pump.button.addEventListener("click", () => {
+            sendControllerCommand(`/pumps/${pump.number}/start`, {}, `Start pump ${pump.number} sent.`);
+        });
+    }
+
+    for (const button of pumpButtons) {
+        button.addEventListener("click", () => {
+            const action = button.dataset.controller;
+            sendControllerCommand("/commands", {action, sample_id: action === "set_sample" ? sample.value : null},
+                action === "set_sample" ? "Keypad sample updated." : "Stop pumps sent.");
         });
     }
 

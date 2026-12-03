@@ -172,13 +172,25 @@ def queue_command(machine):
     action = data.get("action") if isinstance(data, dict) else None
     if not isinstance(action, str) or action not in ACTIONS | {"set_sample"}:
         abort(400, "Unknown controller command.")
+    return enqueue_controller_command(machine, action, data.get("sample_id"))
+
+
+@bp.post("/api/controllers/<machine>/pumps/<int:pump>/start")
+@signed_in
+def start_pump(machine, pump):
+    assigned(machine)
+    if pump not in (1, 2):
+        abort(404, "Pump unavailable.")
+    return enqueue_controller_command(machine, f"start_{pump}")
+
+
+def enqueue_controller_command(machine, action, sample_id=None):
     now = time()
     with database() as db:
         row = db.get(Controller, machine, with_for_update=True)
         if not row or now - row.last_seen >= HEARTBEAT_TIMEOUT:
             abort(409, "Controller is offline.")
         if action == "set_sample":
-            sample_id = data.get("sample_id")
             if sample_id and not isinstance(sample_id, str):
                 abort(400, "Invalid water test.")
             sample = db.get(WaterTest, sample_id) if sample_id else None

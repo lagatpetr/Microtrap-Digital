@@ -173,15 +173,19 @@ class CameraResearchWorkflow(unittest.TestCase):
             return self.client.post("/api/controllers/MT-001/commands", headers={"X-CSRF-Token": csrf},
                                     json={"action": action, **changes})
 
+        def start_pump(pump, **payload):
+            return self.client.post(f"/api/controllers/MT-001/pumps/{pump}/start",
+                                    headers={"X-CSRF-Token": csrf}, json=payload)
+
         self.assertEqual(self.board.post(path, json=status).status_code, 401)
         self.assertEqual(self.board.post(path.replace("MT-001", "MT-002"), headers=headers,
                                          json=status).status_code, 401)
-        self.assertEqual(command("start_1").status_code, 409)
+        self.assertEqual(start_pump(1).status_code, 409)
         self.assertIsNone(poll())
         self.assertEqual(self.state()["controller"]["selected_pump"], 0)
-        self.assertEqual(self.client.post("/api/controllers/MT-001/commands",
-                                          json={"action": "start_1"}).status_code, 400)
-        start = command("start_1")
+        self.assertEqual(self.client.post("/api/controllers/MT-001/pumps/1/start").status_code, 400)
+        self.assertEqual(start_pump(3).status_code, 404)
+        start = start_pump(1, action="start_2")
         self.assertEqual(start.status_code, 202)
         pending = poll()
         self.assertEqual(pending["id"], start.json["id"])
@@ -189,12 +193,12 @@ class CameraResearchWorkflow(unittest.TestCase):
         self.assertIsNone(poll(revision=2))
         self.assertEqual(self.state()["controller"]["command_status"], "rejected")
 
-        start = command("start_2")
+        start = start_pump(2)
         self.assertEqual(start.status_code, 202)
         self.assertEqual(poll(revision=2)["action"], "start_2")
         self.assertIsNone(poll(revision=3, selected_pump=2, running_pump=2,
                                ack_id=start.json["id"], ack_status="completed"))
-        self.assertEqual(command("start_1").status_code, 409)
+        self.assertEqual(start_pump(1).status_code, 409)
         stop = command("stop")
         self.assertEqual(stop.status_code, 202)
         self.assertEqual(poll(revision=3, selected_pump=2, running_pump=2)["action"], "stop")
