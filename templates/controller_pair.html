@@ -1,0 +1,12 @@
+{% extends 'base.html' %}
+{% block title %}Pair Pump Controller{% endblock %}
+{% block content %}
+<div class="page-heading"><div><h1>Pair pump controller</h1><p>{{ machine }}</p></div></div>
+<form method="post" class="card">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <input type="hidden" name="code" value="{{ code }}">
+    <p>Confirm the controller whose Serial Monitor printed this link.</p>
+    {% if replacing %}<p>Pairing this board replaces the previous controller for {{ machine }}.</p>{% endif %}
+    <button type="submit">Pair controller</button>
+</form>
+{% endblock %}

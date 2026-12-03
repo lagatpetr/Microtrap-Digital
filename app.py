@@ -8,7 +8,7 @@ from werkzeug.exceptions import HTTPException
 
 from lab_reports import install_worker
 from models import ParticleAnalysis, Photograph, WaterTest, database, env_flag, init_db
-from routes import analysis, auth, camera, lab, recovery, research, training
+from routes import analysis, auth, camera, controller, lab, recovery, research, training
 
 
 def create_app(config=None):
@@ -35,7 +35,7 @@ def create_app(config=None):
     install_worker(app)
     camera.init_preview(app)
     auth.bp.cli.add_command(recovery.provision_technician)
-    for blueprint in (analysis.bp, auth.bp, camera.bp, lab.bp, recovery.bp, research.bp, training.bp):
+    for blueprint in (analysis.bp, auth.bp, camera.bp, controller.bp, lab.bp, recovery.bp, research.bp, training.bp):
         app.register_blueprint(blueprint)
     app.jinja_env.globals.update(csrf_token=auth.csrf_token, registration_available=auth.registration_available)
     app.add_template_filter(camera.timestamp, "iso_timestamp")
@@ -70,7 +70,9 @@ def create_app(config=None):
             response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "SAMEORIGIN"
-        response.headers["Referrer-Policy"] = "no-referrer" if request.endpoint == "recovery.reset_password" else "same-origin"
+        sensitive_links = {"recovery.reset_password", "controller.pair"}
+        response.headers["Referrer-Policy"] = ("no-referrer" if request.endpoint in sensitive_links
+                                               else "same-origin")
         return response
 
     @app.errorhandler(HTTPException)

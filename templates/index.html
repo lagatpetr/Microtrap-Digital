@@ -9,7 +9,7 @@
 {% endif %}
 <section class="metrics" aria-label="Workspace status">
     <article class="card metric"><p>Cloud server</p><strong id="server-status">Checking…</strong></article>
-    <article class="card metric"><p>Cameras online</p><strong id="camera-count">—</strong></article>
+    <article class="card metric"><p>Devices online</p><strong id="device-count">—</strong></article>
     {% if g.user %}
     <article class="card metric"><p>Completed water tests</p><strong>{{ test_count }}</strong></article>
     <article class="card metric"><p>Completed analyses</p><strong>{{ analysis_count }}</strong></article>
@@ -17,14 +17,13 @@
 </section>
 <div class="workspace-grid">
     <section class="card">
-        <div class="section-heading"><h2>Connected cameras</h2><button class="secondary compact" type="button" id="refresh-devices">Refresh</button></div>
-        <div id="devices" data-url="{{ url_for('camera.devices') }}">Checking for camera heartbeats…</div>
+        <div class="section-heading"><h2>Connected devices</h2><button class="secondary compact" type="button" id="refresh-devices">Refresh</button></div>
+        <div id="devices" data-url="{{ url_for('camera.devices') }}">Checking for device heartbeats…</div>
     </section>
     <aside class="card">
         <h2>Equipment and analysis</h2>
         <dl class="stacked">
             <div><dt>Last screening model</dt><dd>{{ last_model or "No completed screening" }}</dd></div>
-            <div><dt>Main controller</dt><dd>Future feature</dd></div>
         </dl>
     </aside>
 </div>

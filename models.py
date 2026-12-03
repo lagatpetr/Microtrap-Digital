@@ -76,6 +76,29 @@ class WaterTest(Base):
     observations: Mapped[str]
 
 
+class Controller(Base):
+    __tablename__ = "controllers"
+    machine_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    boot_id: Mapped[str] = mapped_column(String(32))
+    revision: Mapped[int]
+    last_seen: Mapped[float]
+    enabled: Mapped[bool]
+    selected_pump: Mapped[int]
+    running_pump: Mapped[int]
+    sample_id: Mapped[str | None] = mapped_column(ForeignKey("water_tests.id"))
+    command_id: Mapped[str | None] = mapped_column(String(32))
+    action: Mapped[str | None] = mapped_column(String(12))
+    command_revision: Mapped[int | None]
+    command_expires: Mapped[float | None]
+    command_status: Mapped[str | None] = mapped_column(String(12))
+
+
+class ControllerCredential(Base):
+    __tablename__ = "controller_credentials"
+    machine_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    digest: Mapped[str] = mapped_column(String(64))
+
+
 class Command(Base):
     __tablename__ = "camera_commands"
     id: Mapped[str] = mapped_column(String(32), primary_key=True)

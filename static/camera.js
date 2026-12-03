@@ -16,9 +16,14 @@ if (workspace) {
     const commands = document.getElementById("commands");
     const gallery = document.getElementById("gallery");
     const buttons = [...workspace.querySelectorAll("button[data-action]")];
+    const pumpButtons = [...workspace.querySelectorAll("button[data-controller]")];
+    const pumpConnection = document.getElementById("controller-connection");
+    const pumpState = document.getElementById("controller-state");
+    const pumpFeedback = document.getElementById("controller-feedback");
 
     let state = null;
     let sending = false;
+    let controllerSending = false;
     let generation = 0;
     let polling = false;
     let requestedSample = workspace.dataset.sample;
@@ -56,6 +61,17 @@ if (workspace) {
                 || (action === "start_preview" && device.preview_running)
                 || (action === "stop_preview" && !device.preview_running);
         }
+        const controller = state?.controller;
+        for (const button of pumpButtons) {
+            const action = button.dataset.controller;
+            const stopping = action === "stop" || action === "standby";
+            const pumping = controller?.running_pump > 0;
+            button.disabled = !controller?.online || controllerSending
+                || (!stopping && action !== "set_sample" && controller.command_status === "pending")
+                || (action === "enable" && controller.enabled)
+                || (action.startsWith("select_") && (!controller.enabled || pumping))
+                || (action === "start" && (!controller.enabled || !controller.selected_pump || pumping));
+        }
     }
 
     function renderStatus(data) {
@@ -69,6 +85,17 @@ if (workspace) {
             device.remote_control ? "" : "Firmware update required for remote controls",
         ].filter(Boolean).join(" · ");
         flash.textContent = online && device.remote_control ? (device.flashlight ? "On" : "Off") : "Unknown";
+        const controller = data.controller;
+        const controllerOnline = controller?.online || data.controller_device?.online;
+        pumpConnection.textContent = controllerOnline ? "Online" : "Offline";
+        pumpConnection.className = `badge ${controllerOnline ? "online" : "offline"}`;
+        pumpState.textContent = !controller?.online ? (controllerOnline ? "Connected · keypad control" : "") : [
+            controller.enabled ? "Machine enabled" : "Standby",
+            controller.running_pump ? `Pump ${controller.running_pump} running`
+                : controller.selected_pump ? `Pump ${controller.selected_pump} selected` : "No pump selected",
+            controller.sample_id ? `Keypad sample ${controller.sample_id}` : "",
+            controller.command_status ? `Last command ${controller.command_status}` : "",
+        ].filter(Boolean).join(" · ");
     }
 
     function updateLists(data) {
@@ -195,6 +222,7 @@ if (workspace) {
             if (version !== generation) return;
             state = null;
             setButtons();
+            renderStatus({});
             clearPreview("Camera status unavailable.");
             connection.textContent = "Unavailable";
             connection.className = "badge offline";
@@ -233,6 +261,31 @@ if (workspace) {
         });
     }
 
+    for (const button of pumpButtons) {
+        button.addEventListener("click", async () => {
+            const version = generation;
+            const action = button.dataset.controller;
+            controllerSending = true;
+            setButtons();
+            try {
+                await requestJSON(`/api/controllers/${encodeURIComponent(machine.value)}/commands`, {
+                    method: "POST",
+                    headers: {"Content-Type": "application/json", "X-CSRF-Token": workspace.dataset.csrf},
+                    body: JSON.stringify({action, sample_id: action === "set_sample" ? sample.value : null}),
+                });
+                if (version === generation) {
+                    pumpFeedback.textContent = action === "set_sample" ? "Keypad sample updated." : "Command sent.";
+                }
+            } catch (error) {
+                if (version === generation) pumpFeedback.textContent = error.message;
+            } finally {
+                controllerSending = false;
+                setButtons();
+                poll();
+            }
+        });
+    }
+
     machine.addEventListener("change", () => {
         generation += 1;
         state = null;
@@ -242,6 +295,7 @@ if (workspace) {
         commands.replaceChildren(element("li", "Checking camera responses…"));
         gallery.replaceChildren(element("p", "Checking for evidence photographs…"));
         feedback.textContent = "";
+        pumpFeedback.textContent = "";
         renderStatus({ device: null });
         clearPreview("Checking camera status…");
         setButtons();

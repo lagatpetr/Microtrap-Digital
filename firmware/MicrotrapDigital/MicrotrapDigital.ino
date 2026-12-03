@@ -19,7 +19,7 @@ const char* SERVER =
 const char* AP_NAME = "Microtrap-Digital";
 const char* AP_PASSWORD = "12345678";
 // Increment only when an upgrade needs the operator to confirm Wi-Fi again.
-constexpr uint8_t WIFI_SETUP_VERSION = 1;
+constexpr uint8_t WIFI_SETUP_VERSION = 2;
 
 const int FLASH_LED = 4;
 
@@ -37,6 +37,7 @@ bool previewAnnounced = false;
 unsigned long lastPreview = 0;
 constexpr unsigned long PREVIEW_INTERVAL = 2500;
 constexpr unsigned long POLL_INTERVAL = 2500;
+constexpr unsigned long CAMERA_START_DELAY = 3000;
 constexpr unsigned long CAMERA_RETRY_INTERVAL = 15000;
 constexpr int64_t FLASH_TIMEOUT_US = 20000000;
 portMUX_TYPE flashLock = portMUX_INITIALIZER_UNLOCKED;
@@ -60,6 +61,7 @@ PendingCommand pending;
 unsigned long lastHeartbeat = 0;
 unsigned long lastReconnect = 0;
 unsigned long lastCameraAttempt = 0;
+bool cameraAttempted = false;
 
 const unsigned long RECONNECT_INTERVAL = 10000;
 
@@ -91,10 +93,42 @@ bool validMachineID(String value) {
     return true;
 }
 
-
 // ========================================
 // WIFI MANAGER
 // ========================================
+
+bool wifiSetupRequested() {
+    while (Serial.available()) {
+        const char command = Serial.read();
+        if (command == 'W' || command == 'w') {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool connectSavedWiFi() {
+    Serial.println("Trying saved Wi-Fi. Send W now to open Wi-Fi setup.");
+    const unsigned long started = millis();
+    WiFi.begin();
+    while (millis() - started < 15000) {
+        if (wifiSetupRequested()) {
+            return false;
+        }
+        // Also give the operator time to interrupt a fast automatic connection.
+        if (WiFi.status() == WL_CONNECTED && millis() - started >= 3000) {
+            return true;
+        }
+        delay(50);
+    }
+    return false;
+}
+
+void printWiFiStatus() {
+    Serial.printf("Wi-Fi connected: %s | IP: %s | Signal: %ld dBm\n",
+                  WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(), static_cast<long>(WiFi.RSSI()));
+    Serial.printf("Machine ID: %s | Render: %s\n", machineID.c_str(), SERVER);
+}
 
 void setupWiFi(bool forcePortal) {
     bool needsSetup = true;
@@ -111,13 +145,14 @@ void setupWiFi(bool forcePortal) {
     WiFi.mode(WIFI_STA);
     WiFi.setMinSecurity(WIFI_AUTH_OPEN);
     WiFi.setAutoReconnect(false);
-    if (forcePortal || needsSetup) {
-        // Stop the current association so the setup hotspot can start on its own channel.
-        // Keep the saved network in flash if the operator leaves the portal without saving.
-        if (WiFi.status() == WL_CONNECTED) {
-            WiFi.disconnect(false, false, 1000);
-        }
+    if (!forcePortal && !needsSetup && connectSavedWiFi()) {
+        WiFi.setAutoReconnect(true);
+        printWiFiStatus();
+        return;
     }
+    // Stop association in progress as well as an established connection.
+    // Keep the stored credentials for retry if the portal closes without a save.
+    WiFi.disconnect(false, false, 1000);
 
     bool savedInPortal = false;
     bool connected;
@@ -137,13 +172,8 @@ void setupWiFi(bool forcePortal) {
         });
         wm.setSaveConfigCallback([&savedInPortal]() { savedInPortal = true; });
 
-        if (forcePortal || needsSetup) {
-            Serial.println("Opening Wi-Fi setup.");
-            connected = wm.startConfigPortal(AP_NAME, AP_PASSWORD);
-        } else {
-            Serial.println("Trying saved Wi-Fi. Send W to change networks.");
-            connected = wm.autoConnect(AP_NAME, AP_PASSWORD);
-        }
+        Serial.println("Opening Wi-Fi setup.");
+        connected = wm.startConfigPortal(AP_NAME, AP_PASSWORD);
 
         if (connected && savedInPortal) {
             String updatedID = machineParameter.getValue();
@@ -173,9 +203,7 @@ void setupWiFi(bool forcePortal) {
         return;
     }
 
-    Serial.printf("Wi-Fi connected: %s | IP: %s | Signal: %ld dBm\n",
-                  WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(), static_cast<long>(WiFi.RSSI()));
-    Serial.printf("Machine ID: %s | Render: %s\n", machineID.c_str(), SERVER);
+    printWiFiStatus();
 }
 
 
@@ -537,10 +565,8 @@ void setup() {
 
     Serial.println("Microtrap Digital | ESP32-CAM");
     setupWiFi(false);
-    cameraReady = setupCamera();
     lastCameraAttempt = millis();
-    sendHeartbeat();
-    lastHeartbeat = millis();
+    lastHeartbeat = millis() - POLL_INTERVAL;
 }
 
 void loop() {
@@ -563,11 +589,6 @@ void loop() {
         }
     }
 
-    if (!cameraReady && millis() - lastCameraAttempt >= CAMERA_RETRY_INTERVAL) {
-        cameraReady = setupCamera();
-        lastCameraAttempt = millis();
-    }
-
     if (WiFi.status() != WL_CONNECTED) {
         cloudConnected = false;
         setFlashlight(false);
@@ -583,6 +604,12 @@ void loop() {
     if (millis() - lastHeartbeat >= POLL_INTERVAL) {
         lastHeartbeat = millis();
         sendHeartbeat();
+    }
+    const unsigned long retryInterval = cameraAttempted ? CAMERA_RETRY_INTERVAL : CAMERA_START_DELAY;
+    if (!cameraReady && millis() - lastCameraAttempt >= retryInterval) {
+        cameraReady = setupCamera();
+        cameraAttempted = true;
+        lastCameraAttempt = millis();
     }
     sendPendingResult();
     if (previewAnnounced && !pending.id.length() && millis() - lastPreview >= PREVIEW_INTERVAL) {

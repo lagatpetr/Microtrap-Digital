@@ -125,6 +125,128 @@ class CameraResearchWorkflow(unittest.TestCase):
     def state(self):
         return self.client.get("/api/cameras/MT-001/state").json
 
+    def pair_controller(self, token, csrf):
+        headers = {"Authorization": f"Bearer {token}"}
+        response = self.board.post("/api/device/controllers/MT-001/pairing-link", headers=headers)
+        self.assertEqual(response.status_code, 200, response.json)
+        path = response.json["path"]
+        self.assertEqual(self.board.get(path).status_code, 302)
+        form = self.client.get(path)
+        self.assertIn(b"Pair controller", form.data)
+        self.assertEqual(form.headers["Referrer-Policy"], "no-referrer")
+        code = path.split("?code=", 1)[1]
+        self.assertEqual(self.client.post(path, data={"code": code}).status_code, 400)
+        self.assertEqual(self.client.post(path, data={"code": code, "csrf": csrf}).status_code, 302)
+        return headers
+
+    def test_controller_announces_presence_without_pairing(self):
+        self.assertEqual(self.heartbeat().status_code, 200)
+        response = self.board.post("/api/heartbeat", json={"machine_id": "MT-001", "role": "controller"})
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn("command", response.json)
+        devices = self.board.get("/api/devices").json["devices"]
+        self.assertEqual([(item["role"], item["online"]) for item in devices],
+                         [("camera", True), ("controller", True)])
+        self.assertIn(b"Connected devices", self.board.get("/").data)
+        csrf = self.login()
+        state = self.state()
+        self.assertTrue(state["device"]["online"])
+        self.assertTrue(state["controller_device"]["online"])
+        self.assertIsNone(state["controller"])
+        self.assertEqual(self.client.post("/api/controllers/MT-001/commands", headers={"X-CSRF-Token": csrf},
+                                          json={"action": "start"}).status_code, 409)
+
+    def test_controller_commands_require_authorization_and_respect_local_stop(self):
+        csrf = self.login()
+        token = "a" * 64
+        path = "/api/device/controllers/MT-001/heartbeat"
+        status = dict(boot_id="a" * 32, revision=1, enabled=True, selected_pump=1, running_pump=0)
+        self.assertEqual(self.board.post(path, json=status, headers={"Authorization": f"Bearer {token}"}).status_code, 401)
+        headers = self.pair_controller(token, csrf)
+
+        def poll(**changes):
+            response = self.board.post(path, headers=headers, json={**status, **changes})
+            self.assertEqual(response.status_code, 200, response.json)
+            return response.json["command"]
+
+        def command(action, **changes):
+            return self.client.post("/api/controllers/MT-001/commands", headers={"X-CSRF-Token": csrf},
+                                    json={"action": action, **changes})
+
+        self.assertEqual(self.board.post(path, json=status).status_code, 401)
+        self.assertEqual(self.board.post(path.replace("MT-001", "MT-002"), headers=headers,
+                                         json=status).status_code, 401)
+        self.assertEqual(command("start").status_code, 409)
+        self.assertIsNone(poll())
+        self.assertEqual(self.state()["controller"]["selected_pump"], 1)
+        self.assertEqual(self.client.post("/api/controllers/MT-001/commands",
+                                          json={"action": "start"}).status_code, 400)
+        start = command("start")
+        self.assertEqual(start.status_code, 202)
+        self.assertEqual(poll()["id"], start.json["id"])
+        self.assertIsNone(poll(revision=2))
+        self.assertEqual(self.state()["controller"]["command_status"], "rejected")
+
+        self.assertEqual(command("start").status_code, 202)
+        stop = command("stop")
+        self.assertEqual(stop.status_code, 202)
+        self.assertEqual(poll(revision=2)["action"], "stop")
+        self.assertIsNone(poll(revision=3, ack_id=stop.json["id"], ack_status="completed"))
+        self.assertEqual(self.state()["controller"]["command_status"], "completed")
+        self.assertEqual(command("start").status_code, 202)
+        self.assertIsNone(poll(boot_id="b" * 32, revision=0, enabled=False, selected_pump=0))
+        self.assertEqual(self.state()["controller"]["command_status"], "expired")
+
+        replacement = self.pair_controller("b" * 64, csrf)
+        self.assertEqual(self.board.post(path, headers=headers, json=status).status_code, 401)
+        self.assertEqual(self.board.post(path, headers=replacement, json=status).status_code, 200)
+
+    def test_controller_capture_uses_selected_sample_and_gets_screening_result(self):
+        self.csrf = self.login()
+        sample = self.create_test()
+        headers = self.pair_controller("c" * 64, self.csrf)
+        base = "/api/device/controllers/MT-001"
+
+        def poll():
+            response = self.board.post(base + "/heartbeat", headers=headers, json=dict(
+                boot_id="c" * 32, revision=0, enabled=False, selected_pump=0, running_pump=0))
+            self.assertEqual(response.status_code, 200, response.json)
+            return response.json["capture"]
+
+        self.assertIsNone(poll())
+        self.heartbeat()
+        self.assertEqual(self.client.post("/api/controllers/MT-001/commands",
+                                          headers={"X-CSRF-Token": self.csrf},
+                                          json={"action": "set_sample", "sample_id": sample}).status_code, 200)
+        endpoint = base + "/camera-commands"
+        self.assertEqual(self.board.post(endpoint, json={"action": "capture"}).status_code, 401)
+        self.assertEqual(self.board.post(endpoint, headers=headers,
+                                         json={"action": "start_preview"}).status_code, 400)
+        for action, flashlight in (("flash_on", True), ("flash_off", False)):
+            response = self.board.post(endpoint, headers=headers, json={"action": action})
+            self.assertEqual(response.status_code, 202, response.json)
+            command = self.heartbeat().json["command"]
+            self.assertEqual(command["id"], response.json["id"])
+            self.assertEqual(command["action"], action)
+            self.assertEqual(self.resolve(command["id"]).status_code, 200)
+            self.heartbeat(flashlight=flashlight)
+            self.assertIs(self.state()["device"]["flashlight"], flashlight)
+            self.assertIsNone(poll())
+
+        response = self.board.post(endpoint, headers=headers, json={"action": "capture"})
+        self.assertEqual(response.status_code, 202, response.json)
+        photo = response.json["id"]
+        self.assertEqual(poll()["status"], "pending")
+        self.assertEqual(self.heartbeat().json["command"]["id"], photo)
+        self.assertEqual(self.capture(photo).status_code, 200)
+        self.assertEqual(self.state()["photos"][0]["sample_id"], sample)
+        self.assertEqual(poll()["status"], "analysing")
+        detector = Mock(threshold=.4)
+        detector.detect.return_value = [{"label": "fibre", "confidence": .87, "box": [.1, .2, .3, .4]}]
+        with self.app.app_context():
+            self.assertTrue(process_one(detector, "MT-001", "controller-fixture", "a" * 64))
+        self.assertEqual(poll(), dict(id=photo, status="detected", categories=[dict(name="fibre", count=1)]))
+
     def test_legacy_heartbeat_and_public_status(self):
         response = self.board.post("/api/heartbeat", json={
             "machine_id": " mt-001 ", "role": "camera", "camera_ready": True,
@@ -418,11 +540,17 @@ class CameraResearchWorkflow(unittest.TestCase):
         self.assertEqual(overlay.mimetype, "image/jpeg")
         self.assertNotEqual(overlay.data, self.evidence_bytes)
         self.assertEqual(self.client.get(f"/photographs/{photo}").data, self.evidence_bytes)
-        response = self.client.post(f"/tests/{sample}/report",
-                                    data={**default_narrative(True), "csrf": self.csrf})
+        with patch.object(rl_config, "pageCompression", 0):
+            response = self.client.post(f"/tests/{sample}/report",
+                                        data={**default_narrative(True), "csrf": self.csrf})
         self.assertEqual(response.status_code, 302)
         report = self.client.get(response.headers["Location"] + "?file=download")
         self.assertGreaterEqual(len(re.findall(rb"/Subtype\s*/Image\b", report.data)), 2)
+        self.assertIn(b"Suspected microplastic particles detected", report.data)
+        self.assertIn(b"Visual particle category", report.data)
+        self.assertIn(b"(Fibre)", report.data)
+        self.assertIn(b"Unconfirmed. Requires laboratory identification.", report.data)
+        self.assertIn(b"Undetermined. Requires separate water-quality testing.", report.data)
 
     def test_camera_analysis_lease_can_be_reclaimed(self):
         self.csrf = self.login()
@@ -483,11 +611,22 @@ class CameraResearchWorkflow(unittest.TestCase):
         self.assertEqual(pdf.mimetype, "application/pdf")
         self.assertTrue(pdf.data.startswith(b"%PDF-"))
         self.assert_sample_details_in_pdf(pdf.data, sample)
+        self.assertIn(b"Screening unavailable.", pdf.data)
         self.assertGreaterEqual(len(re.findall(rb"/Subtype\s*/Image\b", pdf.data)), 2)
         self.assertEqual(self.board.get(url + "?file=pdf").status_code, 302)
         technician = self.app.test_client()
         self.login("technician", technician)
         self.assertEqual(technician.get(url + "?file=pdf").status_code, 404)
+
+        with self.app.app_context(), database() as db:
+            analysis = db.get(ParticleAnalysis, photo)
+            analysis.status = "completed"
+            analysis.detections = "[]"
+        with patch.object(rl_config, "pageCompression", 0):
+            screened_pdf = self.client.get(url + "?file=pdf")
+        self.assertIn(b"No suspected particles detected", screened_pdf.data)
+        self.assertIn(b"Undetermined. Requires separate water-quality testing.", screened_pdf.data)
+        self.assertNotIn(b"Screening unavailable.", screened_pdf.data)
 
         result = self.client.post(f"/tests/{sample}/report", data={**default_narrative(), "csrf": self.csrf})
         self.assertEqual(result.status_code, 302)

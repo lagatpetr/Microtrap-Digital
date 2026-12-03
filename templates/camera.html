@@ -51,6 +51,20 @@
         </section>
     </div>
     <section class="card spaced">
+        <div class="section-heading"><h2>Pump controls</h2><span id="controller-connection" class="badge">Checking…</span></div>
+        <p id="controller-state" aria-live="polite"></p>
+        <div class="actions">
+            <button type="button" data-controller="enable" disabled>Enable machine</button>
+            <button type="button" data-controller="standby" class="secondary" disabled>Standby</button>
+            <button type="button" data-controller="select_1" class="secondary" disabled>Select pump 1</button>
+            <button type="button" data-controller="select_2" class="secondary" disabled>Select pump 2</button>
+            <button type="button" data-controller="start" disabled>Start selected pump</button>
+            <button type="button" data-controller="stop" class="secondary" disabled>Stop pumps</button>
+            <button type="button" data-controller="set_sample" class="secondary" disabled>Use selected water test on keypad</button>
+        </div>
+        <p id="controller-feedback" role="status"></p>
+    </section>
+    <section class="card spaced">
         <div class="section-heading"><h2>Camera responses</h2></div>
         <ul class="records" id="commands"><li>No commands sent.</li></ul>
     </section>

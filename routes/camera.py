@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 
 from models import CaptureLabReport, Command, Device, ParticleAnalysis, Photograph, WaterTest, database
 from routes.auth import assigned, machine_id, signed_in
+from routes.controller import controller_state
 
 bp = Blueprint("camera", __name__)
 OFFLINE_TIMEOUT = 45
@@ -127,6 +128,7 @@ def state(machine):
     with database() as db:
         expire_commands(db, machine, now)
         device = db.get(Device, (machine, "camera"))
+        controller_device = db.get(Device, (machine, "controller"))
         commands = db.scalars(select(Command).where(Command.machine_id == machine)
                               .order_by(Command.created_at.desc()).limit(10)).all()
         photos = db.execute(select(Photograph, ParticleAnalysis.status, CaptureLabReport.status)
@@ -137,6 +139,7 @@ def state(machine):
         tests = db.execute(select(WaterTest.id, WaterTest.title, WaterTest.status)
                            .where(WaterTest.machine_id == machine)
                            .order_by(WaterTest.created_at.desc())).all()
+        controller = controller_state(db, machine, now)
     frame_at = None
     if device and device.preview_token and now - device.last_seen < OFFLINE_TIMEOUT:
         lock, frames = preview_store()
@@ -146,6 +149,8 @@ def state(machine):
                 frame_at = frame[1]
     return jsonify(
         device=device_info(device, now) if device else None,
+        controller_device=device_info(controller_device, now) if controller_device else None,
+        controller=controller,
         preview_at=timestamp(frame_at),
         preview_ttl_ms=max(0, int((frame_at + PREVIEW_FRESHNESS - time()) * 1000)) if frame_at else 0,
         commands=[dict(id=c.id, action=ACTIONS[c.action], status=c.status,
@@ -172,6 +177,11 @@ def queue_command(machine):
         sample_id = None
     if sample_id is not None and (action != "capture" or not isinstance(sample_id, str) or len(sample_id) > 36):
         abort(400, "Invalid sample association.")
+    command_id = enqueue_camera(machine, action, sample_id)
+    return jsonify(id=command_id, status="pending"), 202
+
+
+def enqueue_camera(machine, action, sample_id=None):
     now = time()
     command_id = uuid4().hex
     try:
@@ -193,7 +203,7 @@ def queue_command(machine):
                            status="pending"))
     except IntegrityError:
         abort(409, "A camera command is already pending.")
-    return jsonify(id=command_id, status="pending"), 202
+    return command_id
 
 
 def device_command(db, machine, command_id):

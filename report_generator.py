@@ -155,25 +155,39 @@ def metric_cards(particle_label, particles, categories):
 
 def screening_findings(screenings, photo_count):
     counts = Counter(detection["label"] for detections in screenings.values() for detection in detections)
+    if counts:
+        result = "Suspected microplastic particles detected in the screened photographs."
+    elif screenings:
+        result = "No suspected particles detected in the screened photographs."
+    else:
+        result = "Screening unavailable. No photographs have a completed particle analysis."
+
     multiple = photo_count > 1
     cards = metric_cards("Suspected detections across photos" if multiple else "Suspected particles",
                          sum(counts.values()) if screenings else "—",
                          len(counts) if screenings else "—")
+    findings = [
+        details([("Microplastic screening", result),
+                 ("Plastic material (polymer)", "Unconfirmed. Requires laboratory identification."),
+                 ("Drinking-water safety", "Undetermined. Requires separate water-quality testing.")]),
+        Spacer(1, 8),
+        cards,
+    ]
     if not screenings:
-        return [cards, Spacer(1, 5), text("No completed particle screening.", "small")]
+        return findings
 
-    findings = [cards, Spacer(1, 5)]
+    findings.append(Spacer(1, 5))
     if multiple:
         findings.extend([text(f"{len(screenings)} of {photo_count} photographs screened. "
                               "Views may overlap, so a particle can be counted more than once.", "small"),
                          Spacer(1, 5)])
     if counts:
-        rows = [[text("Particle category", "label"), text("Count", "count")]]
+        rows = [[text("Visual particle category", "label"), text("Count", "count")]]
         rows.extend([text(label.replace("_", " ").capitalize()), text(count, "count")]
                     for label, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])))
         findings.append(ruled_table(rows, [WIDTH * .8, WIDTH * .2], header=True))
-    else:
-        findings.append(text("No suspected particles detected in the screened photographs.", "small"))
+    findings.append(text("Results apply to the screened images. Laboratory methods such as FTIR or "
+                         "Raman spectroscopy can confirm plastic composition.", "small"))
     return findings
 
 
@@ -225,9 +239,6 @@ def build_pdf(reference, generated_at, test, narrative, photos, screenings=None,
         text("Researcher observations", "section"), text(test.observations),
         text("Interpretation", "section"), text(narrative["interpretation"]),
         text("Recommendations", "section"), text(narrative["recommendations"]),
-        text("Limitations", "section"),
-        text("Confirm polymer composition using laboratory methods such as FTIR or Raman spectroscopy. "
-             "Optical screening alone cannot determine whether water is suitable for drinking."),
         KeepTogether([text("Approval", "section"), details([("Prepared by", test.researcher),
                                ("Reviewed by", narrative["reviewed_by"] or "Pending review"),
                                ("Prepared by signature", "________________________________"),
@@ -249,7 +260,6 @@ def build_capture_pdf(photo, detail, test=None, detections=None):
         evidence_image(photo.jpeg, f"Original camera photograph · {photo.width} × {photo.height} px",
                        260, "03 / PHOTOGRAPHIC EVIDENCE"),
         evidence_image(detail, "Digitally enlarged crop of the original. Physical scale uncalibrated.", 230),
-        text("Confirm polymer composition with laboratory testing.", "small"),
     ]
     if test and test.observations:
         story.extend([text("04 / ADDITIONAL OBSERVATIONS", "section"), text(test.observations)])

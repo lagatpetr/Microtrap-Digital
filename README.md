@@ -1,6 +1,6 @@
 # Microtrap Digital
 
-Microtrap Digital registers water samples, remotely operates an AI Thinker ESP32-CAM, stores original evidence photographs, and generates A4 water sample screening reports. It can screen new captures automatically when an evaluated detector is running. The main ESP32 controller is a future feature.
+Microtrap Digital registers water samples, operates an AI Thinker ESP32-CAM and a separate ESP32 pump controller, stores original evidence photographs, and generates A4 water sample screening reports. It can screen new captures automatically when an evaluated detector is running.
 
 ## Run locally
 
@@ -53,7 +53,26 @@ With email configured, **Forgot password** sends a one-time link to the recovery
 
 PostgreSQL stores original evidence JPEGs, generated PDFs, uploaded training images, and their metadata. This keeps records and files together across Render restarts and backups. Storage use grows with every original, training upload, and report version. Include those files when sizing and backing up the database. Preview uses a bounded in-memory cache with one frame per active machine. The app discards preview frames after nine seconds and never adds them to a report. If the cloud storage allocation is limited, use it with a small prototype workload.
 
-Device paths use Machine ID-only prototype communication. Anyone able to impersonate a Machine ID can falsify its device traffic. Treat evidence provenance accordingly. Device provisioning can later place a certificate or per-device credential at the prototype API boundary and switch off the current routes. Research account passwords stay separate from camera setup. The firmware uses HTTPS with certificate verification disabled for the prototype.
+Both boards announce their connection through the same machine-ID heartbeat. The existing camera paths use prototype communication with certificate verification disabled. Anyone able to impersonate a Machine ID can falsify prototype traffic. The pump controller uses certificate-verified HTTPS and a separate device credential for its optional web controls.
+
+## Main ESP32 and ESP32-CAM Wi-Fi setup
+
+Use a classic ESP32-WROOM-32 DevKit with the Arduino ESP32 core, ArduinoJson 7, WiFiManager, and LiquidCrystal_I2C. The defaults are an I²C LCD at address `0x27` with 16 columns and 2 rows, and an active-low relay module. Check the module labels and change these settings in the sketch if needed.
+
+| Component | Connection |
+| --- | --- |
+| Keypad R1–R4 | Main GPIO 13, 14, 18, 19 |
+| Keypad C1–C4 | Main GPIO 23, 25, 26, 27 |
+| LCD SDA / SCL | Main GPIO 21 / 22 |
+| Relay IN1 / IN2 | Main GPIO 32 / 33 through 3.3 V-compatible inputs |
+
+The keypad ribbon order varies by model. Use the LCD and relay module's rated supplies. For an LCD backpack with pull-ups to 5 V, put a bidirectional level shifter on SDA and SCL. Connect each low-voltage DC pump to its own normally open relay channel and a suitably rated pump supply. Confirm the relay's motor load rating and add protection suitable for the pump. Check with the pumps disconnected that the outputs stay off during reset and that only the selected channel energizes. The relay input circuit should hold both channels off while the controller GPIO pins are high impedance.
+
+1. Compile and upload `firmware/MainController` to the main board as `esp32:esp32:esp32`. Upload `firmware/MicrotrapDigital` to the camera as `esp32:esp32:esp32cam`.
+2. Configure each board in its own WiFiManager portal. Join **Microtrap-Setup** for the main controller and **Microtrap-Digital** for the camera. Both hotspots use **12345678**. Open `http://192.168.4.1` in each portal and enter the 2.4 GHz network and the same machine ID on both boards. Send **W** in either board's Serial Monitor at 115200 baud to reopen setup.
+3. Both boards appear under **Connected devices** after Wi-Fi setup. For optional web pump control, send **P** in the main board's Serial Monitor, open the **Pair controller** link, and confirm it while signed in. The link expires after ten minutes.
+4. Use the dashboard's **Pump controls** or the keypad. **A** enables the machine, **1** and **2** select a pump, **\*** starts it, **#** stops pumping, and **0** stops pumping and enters standby. The firmware limits each run to 30 seconds and stops a web-started pump after 8 seconds without server contact.
+5. **C** requests a capture independently of pumping. **5** turns the camera flashlight on and **6** turns it off. These keypad commands require both boards online in Render. To attach keypad captures to a water test, select the test on the Live Camera page and choose **Use selected water test on keypad**. The LCD displays the screening result from the evaluated detector when available. **None detected** refers to the screened image.
 
 ## ESP32-CAM setup and hardware check
 
@@ -67,8 +86,8 @@ arduino-cli upload --fqbn esp32:esp32:esp32cam -p /dev/ttyUSB0 firmware/Microtra
 Adapt the port to the connected board. Use a stable 5 V supply and 3.3 V serial logic. As required by your programmer, hold GPIO 0 low at reset to enter flashing mode, then release GPIO 0 and reset to run the camera. GPIO 4 drives the flashlight. The sketch does not initialize a microSD card.
 
 - Make sure the updated backend is available at the existing Render URL before testing new camera controls. The previous heartbeat payload remains accepted and continues to populate camera status during the transition.
-- On the first boot after this firmware update, WiFiManager opens even if the board already has a saved network. Join **Microtrap-Digital** with password **12345678** and open `http://192.168.4.1`. Select a 2.4 GHz network with internet access, leave the network password blank for open Wi-Fi, and save your Machine ID. The default is **MT-001**. The server URL is already embedded in the sketch.
-- After a successful save, the board uses the saved network on subsequent boots. Send **W** in Serial Monitor at **115200 baud** to reopen setup. If the portal closes without a connection, the firmware retries its saved Wi-Fi without rebooting.
+- The first boot after a Wi-Fi setup version change opens WiFiManager. Join **Microtrap-Digital** with password **12345678** and open `http://192.168.4.1`. Select a 2.4 GHz network with internet access, leave the network password blank for open Wi-Fi, and save your Machine ID. The default is **MT-001**.
+- After a successful save, the board uses the saved network on subsequent boots. Press reset and send **W** in Serial Monitor at **115200 baud** as soon as **Trying saved Wi-Fi** appears. The board accepts **W** during this connection attempt and opens the portal automatically if it cannot join the saved network within 15 seconds. If the portal closes without a connection, the firmware retries its saved Wi-Fi without rebooting.
 - In Serial Monitor, **Wi-Fi connected** confirms the board joined a local network. **Render heartbeat accepted** confirms the cloud received it. If only Wi-Fi connects, try an internet-enabled 2.4 GHz phone hotspot. Public networks that require a browser sign-in can block the board's Render requests.
 - The flashlight can respond even when the image sensor fails to initialize. The firmware retries sensor initialization every 15 seconds during normal operation. If **Camera hardware unavailable** persists, check Serial Monitor for **Camera initialization failed** and its error code.
 - Open **Live Camera** and confirm that the assigned camera is online and ready. Start preview and move an object in front of the lens. Confirm new 320 × 240 JPEGs arrive approximately every 2.5 seconds on a responsive connection. Stop preview and check that the display clears.
@@ -83,6 +102,7 @@ Device requests originate from the board. The researcher’s browser never conne
 | Request | Device data |
 | --- | --- |
 | `POST /api/heartbeat` | JSON `machine_id`, `role: "camera"`, `camera_ready`. Updated firmware also sends `protocol: 1`, `flashlight`, and the acknowledged `preview_token`. The updated response includes `command: null` or a command with `id`, `action` and `ttl_ms`. |
+| `POST /api/heartbeat` | The main board sends `machine_id` and `role: "controller"` to announce its connection. |
 | `POST /api/device/cameras/{machine}/commands/{id}/result` | JSON `status: "completed"` or `"failed"` and an optional short `message`. |
 | `POST /api/device/cameras/{machine}/preview/{token}` | QVGA JPEG with `Content-Type: image/jpeg`. The token is the acknowledged start-preview command ID. |
 | `POST /api/device/cameras/{machine}/captures/{id}` | Original JPEG with `Content-Type: image/jpeg`. A successful upload completes the capture command and uses its saved sample association. |

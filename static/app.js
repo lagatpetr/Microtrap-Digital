@@ -28,7 +28,7 @@ const devicesContainer = document.getElementById("devices");
 if (devicesContainer) {
     let refreshing = false;
     const server = document.getElementById("server-status");
-    const count = document.getElementById("camera-count");
+    const count = document.getElementById("device-count");
     const refresh = document.getElementById("refresh-devices");
 
     async function loadDevices() {
@@ -37,25 +37,28 @@ if (devicesContainer) {
         refresh.disabled = true;
         try {
             const data = await requestJSON(devicesContainer.dataset.url);
-            const cameras = data.devices.filter(device => device.role === "camera");
             server.textContent = "Connected";
-            count.textContent = cameras.filter(device => device.online).length;
+            count.textContent = data.devices.filter(device => device.online).length;
             const list = element("ul", undefined, "records");
-            for (const camera of cameras) {
+            for (const device of data.devices) {
                 const row = element("li");
                 const name = element("div");
-                name.append(element("strong", camera.machine_id));
-                name.append(element("small", `Last heartbeat · ${localDate(camera.last_seen)}`, "identifier"));
-                row.append(name, element("span", camera.camera_ready ? "Hardware ready" : "Hardware unavailable"));
-                row.append(element("span", camera.online ? "Online" : "Offline",
-                    `badge ${camera.online ? "online" : "offline"}`));
+                name.append(element("strong", device.machine_id));
+                name.append(element("small", `Last heartbeat · ${localDate(device.last_seen)}`, "identifier"));
+                const label = device.role === "controller" ? "Main ESP32" : "ESP32-CAM";
+                row.append(name, element("span", label));
+                if (device.role === "camera") {
+                    row.append(element("span", device.camera_ready ? "Hardware ready" : "Hardware unavailable"));
+                }
+                row.append(element("span", device.online ? "Online" : "Offline",
+                    `badge ${device.online ? "online" : "offline"}`));
                 list.append(row);
             }
-            devicesContainer.replaceChildren(cameras.length ? list : element("p", "No camera heartbeat received."));
+            devicesContainer.replaceChildren(data.devices.length ? list : element("p", "No device heartbeat received."));
         } catch {
             server.textContent = "Unavailable";
             count.textContent = "—";
-            devicesContainer.replaceChildren(element("p", "Camera status is temporarily unavailable.", "error"));
+            devicesContainer.replaceChildren(element("p", "Device status is temporarily unavailable.", "error"));
         } finally {
             refresh.disabled = false;
             refreshing = false;

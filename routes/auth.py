@@ -10,7 +10,7 @@ from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from models import AccessRequest, Assignment, Device, GlobalMachineAccess, User, database
+from models import AccessRequest, Assignment, Controller, Device, GlobalMachineAccess, User, database
 
 bp = Blueprint("auth", __name__)
 MACHINE_PATTERN = re.compile(r"[A-Z0-9_-]{1,32}")
@@ -52,7 +52,7 @@ def load_user():
                                        and db.get(GlobalMachineAccess, username) is not None)
             if g.global_machine_access:
                 g.machines = set(db.scalars(select(Assignment.machine_id)
-                                            .union(select(Device.machine_id).where(Device.role == "camera"))))
+                                            .union(select(Device.machine_id), select(Controller.machine_id))))
             else:
                 g.machines = set(db.scalars(select(Assignment.machine_id)
                                             .where(Assignment.username == username)))
