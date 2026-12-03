@@ -429,6 +429,36 @@ class CameraResearchWorkflow(unittest.TestCase):
         self.assertIsNone(self.state()["preview_at"])
         self.assertEqual(self.preview(restart).status_code, 200)
 
+    def test_automatic_live_view_reuses_camera_protocol_and_expires_without_viewers(self):
+        self.csrf = self.login()
+        self.heartbeat()
+        live_url = "/api/cameras/MT-001/preview?live=1"
+        self.assertEqual(self.board.get(live_url).status_code, 401)
+        self.assertEqual(self.client.get(live_url).status_code, 204)
+        command = self.queue("start_live")
+        self.assertEqual(self.heartbeat().json["command"]["action"], "start_preview")
+        self.assertEqual(self.resolve(command).status_code, 200)
+        self.assertEqual(self.preview(command).status_code, 200)
+
+        frame = self.client.get(live_url)
+        self.assertEqual(frame.data, self.preview_bytes)
+        self.assertGreater(int(frame.headers["X-Frame-Ttl-Ms"]), 0)
+        frame_time = frame.headers["X-Frame-At"]
+        self.assertEqual(self.client.get("/api/cameras/MT-001/preview",
+                                         query_string={"live": "1", "after": frame_time}).status_code, 204)
+        now = time.time()
+        with patch("routes.camera.time", return_value=now + 12):
+            self.assertEqual(self.client.get(live_url).status_code, 204)
+        with patch("routes.camera.time", return_value=now + 16):
+            self.assertEqual(self.preview(command).status_code, 200)
+        with patch("routes.camera.time", return_value=now + 28):
+            self.assertEqual(self.preview(command).status_code, 409)
+        self.assertEqual(self.state()["photos"], [])
+        camera_page = self.client.get("/camera").data
+        self.assertIn(b'data-action="capture"', camera_page)
+        self.assertNotIn(b'data-action="start_preview"', camera_page)
+        self.assertNotIn(b'data-action="flash_on"', camera_page)
+
     def test_light_state_failure_expiry_and_pending_deduplication(self):
         self.csrf = self.login()
         self.heartbeat()

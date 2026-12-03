@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from threading import Lock
 from uuid import uuid4
 
-from flask import Blueprint, abort, current_app, g, jsonify, render_template, request, send_file
+from flask import Blueprint, Response, abort, current_app, g, jsonify, render_template, request, send_file
 from PIL import Image
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
@@ -19,8 +19,11 @@ from routes.controller import controller_state
 bp = Blueprint("camera", __name__)
 OFFLINE_TIMEOUT = 45
 PREVIEW_FRESHNESS = 9
+LIVE_VIEW_LEASE = 15
+START_PREVIEW_ACTIONS = {"start_preview", "start_live"}
 ACTIONS = {
     "start_preview": "Start preview", "stop_preview": "Stop preview",
+    "start_live": "Start live camera",
     "flash_on": "Flashlight on", "flash_off": "Flashlight off", "capture": "Capture photograph",
 }
 TOKEN = re.compile(r"[0-9a-f]{32}")
@@ -57,6 +60,17 @@ def preview_store():
 
 def init_preview(app):
     app.extensions["preview_frames"] = (Lock(), {})
+    app.extensions["live_viewers"] = {}
+
+
+def keep_live_view(machine, now):
+    lock, _ = preview_store()
+    with lock:
+        viewers = current_app.extensions["live_viewers"]
+        for name, expires in list(viewers.items()):
+            if expires <= now:
+                del viewers[name]
+        viewers[machine] = now + LIVE_VIEW_LEASE
 
 
 @bp.post("/api/heartbeat")
@@ -96,7 +110,8 @@ def heartbeat():
             if command:
                 if command.delivered_at is None:
                     command.delivered_at = now
-                command_data = {"id": command.id, "action": command.action,
+                action = "start_preview" if command.action == "start_live" else command.action
+                command_data = {"id": command.id, "action": action,
                                 "ttl_ms": int((command.expires_at - now) * 1000)}
     response = dict(ok=True, machine_id=machine, role=role, message="Connected successfully")
     if upgraded:
@@ -178,6 +193,8 @@ def queue_command(machine):
     if sample_id is not None and (action != "capture" or not isinstance(sample_id, str) or len(sample_id) > 36):
         abort(400, "Invalid sample association.")
     command_id = enqueue_camera(machine, action, sample_id)
+    if action == "start_live":
+        keep_live_view(machine, time())
     return jsonify(id=command_id, status="pending"), 202
 
 
@@ -192,7 +209,7 @@ def enqueue_camera(machine, action, sample_id=None):
                 abort(409, "Camera is offline.")
             if device.protocol != 1:
                 abort(409, "Install the updated firmware to use remote controls.")
-            if action in {"capture", "start_preview"} and not device.camera_ready:
+            if action in START_PREVIEW_ACTIONS | {"capture"} and not device.camera_ready:
                 abort(409, "Camera hardware is unavailable.")
             if sample_id:
                 test = db.get(WaterTest, sample_id)
@@ -243,10 +260,10 @@ def command_result(machine, command_id):
                             .values(status=status, message=message))
         if result.rowcount != 1:
             abort(409, "Command already resolved.")
-        if status == "completed" and command.action in {"start_preview", "stop_preview"}:
+        if status == "completed" and command.action in START_PREVIEW_ACTIONS | {"stop_preview"}:
             # The board acknowledges a preview change before it uploads new frames.
             db.execute(update(Device).where(Device.machine_id == machine, Device.role == "camera")
-                       .values(preview_token=command_id if command.action == "start_preview" else None))
+                       .values(preview_token=command_id if command.action in START_PREVIEW_ACTIONS else None))
     return jsonify(ok=True, status=status)
 
 
@@ -306,12 +323,14 @@ def upload_preview(machine, token):
         device = db.get(Device, (machine, "camera"))
         start = db.get(Command, token)
         if (not device or device.preview_token != token or now - device.last_seen >= OFFLINE_TIMEOUT
-                or not start or start.machine_id != machine or start.action != "start_preview"
+                or not start or start.machine_id != machine or start.action not in START_PREVIEW_ACTIONS
                 or start.status != "completed"):
             abort(409, "Preview session is not active.")
     jpeg, _, _ = jpeg_body(120 * 1024, 320, 240)
     lock, frames = preview_store()
     with lock:
+        if start.action == "start_live" and current_app.extensions["live_viewers"].get(machine, 0) <= now:
+            abort(409, "The live camera page has closed.")
         for key, frame in list(frames.items()):
             if now - frame[1] >= PREVIEW_FRESHNESS:
                 del frames[key]
@@ -330,13 +349,24 @@ def read_preview(machine):
     with database() as db:
         device = db.get(Device, (machine, "camera"))
     now = time()
+    live = request.args.get("live") == "1"
+    if live and device and now - device.last_seen < OFFLINE_TIMEOUT:
+        keep_live_view(machine, now)
     lock, frames = preview_store()
     with lock:
         frame = frames.get(machine)
     if (not device or now - device.last_seen >= OFFLINE_TIMEOUT or not frame
             or device.preview_token != frame[0] or now - frame[1] >= PREVIEW_FRESHNESS):
+        if live:
+            return Response(status=204)
         abort(404, "No current preview frame.")
-    return send_file(io.BytesIO(frame[2]), mimetype="image/jpeg")
+    frame_at = timestamp(frame[1])
+    if live and request.args.get("after") == frame_at:
+        return Response(status=204)
+    response = send_file(io.BytesIO(frame[2]), mimetype="image/jpeg")
+    response.headers["X-Frame-At"] = frame_at
+    response.headers["X-Frame-Ttl-Ms"] = str(max(0, int((frame[1] + PREVIEW_FRESHNESS - now) * 1000)))
+    return response
 
 
 @bp.get("/photographs/<photo_id>")

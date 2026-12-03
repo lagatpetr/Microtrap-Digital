@@ -35,7 +35,9 @@ String lastAttemptedCommand;
 bool previewConfirmed = false;
 bool previewAnnounced = false;
 unsigned long lastPreview = 0;
-constexpr unsigned long PREVIEW_INTERVAL = 2500;
+constexpr unsigned long PREVIEW_INTERVAL = 400;
+constexpr unsigned long PREVIEW_RETRY_INTERVAL = 1500;
+unsigned long previewInterval = PREVIEW_INTERVAL;
 constexpr unsigned long POLL_INTERVAL = 2500;
 constexpr unsigned long CAMERA_START_DELAY = 3000;
 constexpr unsigned long CAMERA_RETRY_INTERVAL = 15000;
@@ -64,6 +66,7 @@ unsigned long lastCameraAttempt = 0;
 bool cameraAttempted = false;
 
 const unsigned long RECONNECT_INTERVAL = 10000;
+WiFiClientSecure cameraClient;
 
 
 // ========================================
@@ -318,28 +321,30 @@ bool flashlightOn() {
 }
 
 int post(const String& path, const char* contentType, const uint8_t* payload,
-         size_t length, String* response) {
-    WiFiClientSecure client;
+         size_t length, String* response, bool preview = false) {
     // Machine-ID-only prototype transport. Provision TLS trust before production.
-    client.setInsecure();
-    client.setHandshakeTimeout(7);
-    HTTPClient http;
-    http.setConnectTimeout(5000);
-    http.setTimeout(7000);
-    if (!http.begin(client, String(SERVER) + path)) {
-        Serial.println("HTTP initialization failed.");
+    cameraClient.setHandshakeTimeout(preview ? 2 : 7);
+    static HTTPClient http;
+    http.setReuse(true);
+    http.setConnectTimeout(preview ? 2000 : 5000);
+    http.setTimeout(preview ? 2200 : 7000);
+    if (!http.begin(cameraClient, String(SERVER) + path)) {
+        if (!preview) Serial.println("HTTP initialization failed.");
         return -1;
     }
     http.addHeader("Content-Type", contentType);
     int status = http.POST(const_cast<uint8_t*>(payload), length);
-    if (status == 200 && response) {
-        *response = http.getString();
+    if (status > 0) {
+        // Consume the small JSON response before reusing the TLS connection.
+        String body = http.getString();
+        if (status == 200 && response) *response = body;
     }
     http.end();
-    if (status < 0) {
+    if (status < 0) cameraClient.stop();
+    if (status < 0 && !preview) {
         Serial.printf("POST %s could not reach Render (%d: %s).\n", path.c_str(), status,
                       HTTPClient::errorToString(status).c_str());
-    } else if (status != 200) {
+    } else if (status != 200 && !preview) {
         Serial.printf("POST %s returned HTTP %d\n", path.c_str(), status);
     }
     return status;
@@ -356,7 +361,7 @@ String cameraPath() {
     return "/api/device/cameras/" + machineID;
 }
 
-camera_fb_t* captureFrame(framesize_t size) {
+camera_fb_t* captureFrame(framesize_t size, bool discardBuffered = true) {
     if (!cameraReady) {
         return nullptr;
     }
@@ -375,8 +380,9 @@ camera_fb_t* captureFrame(framesize_t size) {
         if (!frame) {
             return nullptr;
         }
-        // Discard an already-buffered frame, including one exposed before a light change.
-        if (attempt > 0 && frame->width == width && frame->height == height &&
+        // Evidence and resolution changes need a fresh exposure.
+        if ((attempt > 0 || (!changed && !discardBuffered)) &&
+            frame->width == width && frame->height == height &&
             frame->format == PIXFORMAT_JPEG) {
             return frame;
         }
@@ -534,16 +540,16 @@ void sendHeartbeat() {
 }
 
 void sendPreview() {
-    camera_fb_t* frame = captureFrame(FRAMESIZE_QVGA);
+    camera_fb_t* frame = captureFrame(FRAMESIZE_QVGA, false);
     if (!frame) {
-        Serial.println("Preview frame capture failed.");
+        previewInterval = PREVIEW_RETRY_INTERVAL;
         return;
     }
     int status = post(cameraPath() + "/preview/" + previewToken, "image/jpeg",
-                      frame->buf, frame->len, nullptr);
+                      frame->buf, frame->len, nullptr, true);
     esp_camera_fb_return(frame);
+    previewInterval = status == 200 ? PREVIEW_INTERVAL : PREVIEW_RETRY_INTERVAL;
     if (status == 409) {
-        Serial.println("Preview session rejected. Start it again from the dashboard.");
         previewConfirmed = false;
         previewAnnounced = false;
         previewToken = "";
@@ -552,6 +558,7 @@ void sendPreview() {
 
 void setup() {
     Serial.begin(115200);
+    cameraClient.setInsecure();
     pinMode(FLASH_LED, OUTPUT);
     digitalWrite(FLASH_LED, LOW);
     esp_timer_create_args_t timerConfig = {};
@@ -573,6 +580,7 @@ void loop() {
     if (Serial.available()) {
         char command = Serial.read();
         if (command == 'W' || command == 'w') {
+            cameraClient.stop();
             setFlashlight(false);
             cloudConnected = false;
             clearPending();
@@ -590,6 +598,7 @@ void loop() {
     }
 
     if (WiFi.status() != WL_CONNECTED) {
+        if (cameraClient.connected()) cameraClient.stop();
         cloudConnected = false;
         setFlashlight(false);
         if (millis() - lastReconnect >= RECONNECT_INTERVAL) {
@@ -612,7 +621,7 @@ void loop() {
         lastCameraAttempt = millis();
     }
     sendPendingResult();
-    if (previewAnnounced && !pending.id.length() && millis() - lastPreview >= PREVIEW_INTERVAL) {
+    if (previewAnnounced && !pending.id.length() && millis() - lastPreview >= previewInterval) {
         lastPreview = millis();
         sendPreview();
     }

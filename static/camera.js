@@ -7,15 +7,13 @@ if (workspace) {
     const sample = document.getElementById("sample");
     const connection = document.getElementById("connection");
     const hardware = document.getElementById("hardware-status");
-    const flash = document.getElementById("flash-status");
     const feedback = document.getElementById("command-feedback");
     const preview = document.getElementById("preview-image");
     const empty = document.getElementById("preview-message");
     const previewTime = document.getElementById("preview-time");
-    const fullscreen = document.getElementById("fullscreen");
     const commands = document.getElementById("commands");
     const gallery = document.getElementById("gallery");
-    const buttons = [...workspace.querySelectorAll("button[data-action]")];
+    const capture = workspace.querySelector('button[data-action="capture"]');
     const pumpButtons = [...workspace.querySelectorAll("button[data-controller]")];
     const pumpStarts = [1, 2].map(number => ({
         number,
@@ -32,6 +30,8 @@ if (workspace) {
     let controllerSending = false;
     let generation = 0;
     let polling = false;
+    let framePolling = false;
+    let nextLiveStart = 0;
     let requestedSample = workspace.dataset.sample;
     let frameURL = "";
     let frameDate = "";
@@ -53,20 +53,12 @@ if (workspace) {
         empty.textContent = message;
         empty.hidden = false;
         previewTime.textContent = "No current frame";
-        fullscreen.hidden = true;
     }
 
     function setButtons() {
         const device = state?.device;
         const busy = sending || state?.commands.some(command => command.status === "pending");
-        for (const button of buttons) {
-            const action = button.dataset.action;
-            const needsCamera = action === "capture" || action === "start_preview";
-            button.disabled = busy || !device?.online || !device.remote_control
-                || (needsCamera && !device.camera_ready)
-                || (action === "start_preview" && device.preview_running)
-                || (action === "stop_preview" && !device.preview_running);
-        }
+        capture.disabled = busy || !device?.online || !device.remote_control || !device.camera_ready;
         const controller = state?.controller;
         const ready = Boolean(controller?.online) && !controllerSending;
         const canStart = ready && !controller.running_pump && controller.command_status !== "pending";
@@ -88,7 +80,6 @@ if (workspace) {
             `Last heartbeat ${localDate(device.last_seen)}`,
             device.remote_control ? "" : "Firmware update required for remote controls",
         ].filter(Boolean).join(" · ");
-        flash.textContent = online && device.remote_control ? (device.flashlight ? "On" : "Off") : "Unknown";
         const controller = data.controller;
         const controllerOnline = controller?.online || data.controller_device?.online;
         pumpConnection.textContent = controllerOnline ? "Online" : "Offline";
@@ -173,20 +164,42 @@ if (workspace) {
         }
     }
 
-    async function updatePreview(data, version) {
-        if (!data.preview_at) {
-            const message = data.device?.preview_running && data.device.online
-                ? "Waiting for a current camera frame…" : "Start preview to see the camera image.";
-            clearPreview(message);
-            return;
-        }
-        if (data.preview_at === frameDate) return;
-        const deadline = performance.now() + data.preview_ttl_ms;
+    async function startLive(data) {
+        const device = data.device;
+        if (document.hidden || sending || !device?.online || !device.camera_ready || !device.remote_control
+            || device.preview_running || data.commands.some(command => command.status === "pending")
+            || performance.now() < nextLiveStart) return;
+        nextLiveStart = performance.now() + 4000;
+        sending = true;
+        setButtons();
         try {
-            const response = await fetch(`${apiPath()}/preview?t=${encodeURIComponent(data.preview_at)}`, {
-                cache: "no-store", signal: AbortSignal.timeout(5000),
+            await requestJSON(`${apiPath()}/commands`, {
+                method: "POST",
+                headers: {"Content-Type": "application/json", "X-CSRF-Token": workspace.dataset.csrf},
+                body: JSON.stringify({action: "start_live"}),
             });
+        } catch {
+            // The next status poll retries after the cooldown.
+        } finally {
+            sending = false;
+            setButtons();
+        }
+    }
+
+    async function pollPreview() {
+        if (framePolling || document.hidden || !state?.device?.online || !state.device.camera_ready) return;
+        const version = generation;
+        framePolling = true;
+        try {
+            const started = performance.now();
+            const response = await fetch(`${apiPath()}/preview?live=1&after=${encodeURIComponent(frameDate)}`, {
+                cache: "no-store", signal: AbortSignal.timeout(4500),
+            });
+            if (response.status === 204) return;
             if (!response.ok) throw new Error("Frame unavailable");
+            const frameAt = response.headers.get("X-Frame-At");
+            const deadline = started + Number(response.headers.get("X-Frame-Ttl-Ms"));
+            if (!frameAt || version !== generation || performance.now() >= deadline) return;
             const nextURL = URL.createObjectURL(await response.blob());
             const candidate = new Image();
             candidate.src = nextURL;
@@ -203,16 +216,17 @@ if (workspace) {
             if (frameURL) URL.revokeObjectURL(frameURL);
             clearTimeout(frameTimeout);
             frameURL = nextURL;
-            frameDate = data.preview_at;
+            frameDate = frameAt;
             preview.src = frameURL;
             preview.hidden = false;
             empty.hidden = true;
-            fullscreen.hidden = !document.fullscreenEnabled;
             previewTime.textContent = `Frame received ${localDate(frameDate)}`;
             frameTimeout = setTimeout(() => clearPreview("Waiting for a current camera frame…"),
                 Math.max(0, deadline - performance.now()));
         } catch {
-            if (version === generation) clearPreview("Waiting for a current camera frame…");
+            if (version === generation && !frameURL) clearPreview("Waiting for a current camera frame…");
+        } finally {
+            framePolling = false;
         }
     }
 
@@ -227,7 +241,10 @@ if (workspace) {
             renderStatus(data);
             updateLists(data);
             setButtons();
-            await updatePreview(data, version);
+            if (!data.device?.online) clearPreview("Waiting for the camera to connect…");
+            else if (!data.device.camera_ready) clearPreview("Camera hardware unavailable.");
+            startLive(data);
+            pollPreview();
         } catch (error) {
             if (version !== generation) return;
             state = null;
@@ -237,39 +254,36 @@ if (workspace) {
             connection.textContent = "Unavailable";
             connection.className = "badge offline";
             hardware.textContent = error.message;
-            flash.textContent = "Unknown";
         } finally {
             polling = false;
             if (version !== generation) poll();
         }
     }
 
-    for (const button of buttons) {
-        button.addEventListener("click", async () => {
-            const version = generation;
-            const action = button.dataset.action;
-            sending = true;
-            setButtons();
-            feedback.textContent = "Sending command…";
-            try {
-                await requestJSON(`${apiPath()}/commands`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json", "X-CSRF-Token": workspace.dataset.csrf },
-                    body: JSON.stringify({ action, sample_id: action === "capture" ? sample.value : null }),
-                });
-                if (version === generation) {
-                    feedback.textContent = "Command queued. Check camera responses for its status.";
-                    state = null;
-                }
-            } catch (error) {
-                if (version === generation) feedback.textContent = error.message;
-            } finally {
-                sending = false;
-                setButtons();
-                poll();
+    capture.addEventListener("click", async () => {
+        if (sending || capture.disabled) return;
+        const version = generation;
+        sending = true;
+        setButtons();
+        feedback.textContent = "Sending capture request…";
+        try {
+            await requestJSON(`${apiPath()}/commands`, {
+                method: "POST",
+                headers: {"Content-Type": "application/json", "X-CSRF-Token": workspace.dataset.csrf},
+                body: JSON.stringify({action: "capture", sample_id: sample.value}),
+            });
+            if (version === generation) {
+                feedback.textContent = "Capture queued. Check camera responses for its status.";
+                state = null;
             }
-        });
-    }
+        } catch (error) {
+            if (version === generation) feedback.textContent = error.message;
+        } finally {
+            sending = false;
+            setButtons();
+            poll();
+        }
+    });
 
     async function sendControllerCommand(path, payload, confirmation) {
         if (controllerSending) return;
@@ -308,6 +322,7 @@ if (workspace) {
 
     machine.addEventListener("change", () => {
         generation += 1;
+        nextLiveStart = 0;
         state = null;
         sampleKey = "";
         galleryKey = "";
@@ -322,13 +337,13 @@ if (workspace) {
         poll();
     });
 
-    fullscreen.addEventListener("click", async () => {
-        try {
-            await document.getElementById("viewfinder").requestFullscreen();
-        } catch {
-            feedback.textContent = "Fullscreen is unavailable in this browser.";
+    document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) {
+            poll();
+            pollPreview();
         }
     });
     poll();
     setInterval(poll, 2000);
+    setInterval(pollPreview, 400);
 }

@@ -10,7 +10,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageEnhance
 from sqlalchemy import and_, select, update
 from sqlalchemy.exc import OperationalError
 
@@ -134,13 +134,13 @@ def lab_image(jpeg, position):
     size = (1080, max(1, round(1080 * crop_height / crop_width)))
     if size[1] > 1000:
         size = (max(1, round(1000 * crop_width / crop_height)), 1000)
-    detail = region.resize(size, Image.Resampling.LANCZOS)
-    panel = Image.new("RGB", (1144, detail.height + 126), "#f1f8f7")
+    detail = ImageEnhance.Contrast(region).enhance(1.1).resize(size, Image.Resampling.LANCZOS)
+    panel = Image.new("RGB", (1144, detail.height + 126), "#f7f9f9")
     panel.paste(detail, ((panel.width - detail.width) // 2, 72))
     draw = ImageDraw.Draw(panel)
     draw.rectangle((0, 0, panel.width, 7), fill="#0D9488")
     draw.text((33, 25), "MICROTRAP DIGITAL  /  CAPTURE DETAIL", fill="#0B141C")
-    draw.text((33, 45), "DIGITAL CROP AND ENLARGEMENT", fill="#0A655E")
+    draw.text((33, 45), "DIGITAL CROP, ENLARGEMENT AND CONTRAST ADJUSTMENT", fill="#0A655E")
     draw.text((33, detail.height + 92),
               f"Original crop: {crop_width} x {crop_height} pixels. Physical scale uncalibrated.", fill="#0B141C")
     output = io.BytesIO()
