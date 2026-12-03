@@ -57,7 +57,7 @@ Both boards announce their connection through the same machine-ID heartbeat. The
 
 ## Main ESP32 and ESP32-CAM Wi-Fi setup
 
-Use a classic ESP32 development board with the Arduino ESP32 core, ArduinoJson 7, Keypad, WiFiManager, and LiquidCrystal_I2C. The firmware uses a 16×2 I²C LCD at `0x27` and active-high relay inputs.
+Use a classic ESP32 development board with the Arduino ESP32 core, ArduinoJson 7, Keypad, WiFiManager, and LiquidCrystal_I2C. The firmware detects a 16×2 I²C LCD at `0x27` or `0x3F` and uses active-high relay inputs. If the LCD fails to respond, the main ESP32 retries while the pumps are stopped. The serial log at 115200 baud reports the detected address.
 
 | Component | Connection |
 | --- | --- |

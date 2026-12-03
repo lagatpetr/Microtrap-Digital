@@ -29,9 +29,11 @@ char keys[ROWS][COLS] = {
 byte rowPins[ROWS] = {13, 14, 26, 4};
 byte colPins[COLS] = {18, 19, 23, 25};
 Keypad keypad = Keypad(makeKeymap(keys), rowPins, colPins, ROWS, COLS);
-constexpr uint8_t LCD_ADDRESS = 0x27;
+constexpr uint8_t LCD_PRIMARY_ADDRESS = 0x27;
+constexpr uint8_t LCD_ALTERNATE_ADDRESS = 0x3F;
 constexpr uint8_t LCD_COLUMNS = 16;
 constexpr uint8_t LCD_ROWS = 2;
+constexpr unsigned long LCD_REFRESH_MS = 3000;
 constexpr uint32_t RELAY_ON = HIGH;
 constexpr uint32_t RELAY_OFF = LOW;
 constexpr unsigned long MAX_RUN_TIME = 10000;
@@ -39,11 +41,15 @@ constexpr unsigned long REMOTE_LINK_LIMIT_MS = 8000;
 constexpr unsigned long POLL_MS = 1600;
 constexpr unsigned long PRESENCE_MS = 10000;
 
-LiquidCrystal_I2C lcd(LCD_ADDRESS, LCD_COLUMNS, LCD_ROWS);
+LiquidCrystal_I2C lcd27(LCD_PRIMARY_ADDRESS, LCD_COLUMNS, LCD_ROWS);
+LiquidCrystal_I2C lcd3F(LCD_ALTERNATE_ADDRESS, LCD_COLUMNS, LCD_ROWS);
+LiquidCrystal_I2C* lcd = nullptr;
+uint8_t lcdAddress = 0;
+unsigned long lastLCDProbe = 0;
+unsigned long lastLCDRefresh = 0;
 QueueHandle_t boardQueue, cloudQueue, requests;
 esp_timer_handle_t pumpTimer;
 bool pumpTimerReady = false;
-bool lcdReady = false;
 portMUX_TYPE pumpLock = portMUX_INITIALIZER_UNLOCKED;
 uint8_t activePump = 0;
 unsigned long pumpStart = 0;
@@ -199,8 +205,35 @@ void acceptCloudState() {
     cloud = update;
 }
 
+void serviceLCD(bool firstProbe = false) {
+    if (state.running || (!firstProbe && millis() - lastLCDProbe < LCD_REFRESH_MS)) return;
+    lastLCDProbe = millis();
+    if (lcd) {
+        Wire.beginTransmission(lcdAddress);
+        if (Wire.endTransmission() == 0) return;
+        lcd = nullptr;
+        Serial.println("LCD lost I2C connection.");
+    }
+    for (uint8_t address : {LCD_PRIMARY_ADDRESS, LCD_ALTERNATE_ADDRESS}) {
+        Wire.beginTransmission(address);
+        const uint8_t error = Wire.endTransmission();
+        if (firstProbe) Serial.printf("LCD probe 0x%02X: error %u\n", address, error);
+        if (error) continue;
+
+        lcdAddress = address;
+        lcd = address == LCD_PRIMARY_ADDRESS ? &lcd27 : &lcd3F;
+        lcd->init();
+        lcd->backlight();
+        lastTop = "";
+        lastBottom = "";
+        Serial.printf("LCD ready at 0x%02X.\n", address);
+        return;
+    }
+    if (firstProbe) Serial.println("LCD not found. Check power, ground, SDA and SCL.");
+}
+
 void renderLCD() {
-    if (!lcdReady) return;
+    if (!lcd) return;
     String top = "Microtrap is on";
     String bottom = "Select pump 1/2";
     if (state.selected) bottom = "Pump " + String(state.selected) + " selected";
@@ -240,17 +273,23 @@ void renderLCD() {
     }
     top = top.substring(0, LCD_COLUMNS);
     bottom = bottom.substring(0, LCD_COLUMNS);
-    if (top == lastTop && bottom == lastBottom) return;
-    Wire.beginTransmission(LCD_ADDRESS);
-    if (Wire.endTransmission() != 0) return;
     while (top.length() < LCD_COLUMNS) top += ' ';
     while (bottom.length() < LCD_COLUMNS) bottom += ' ';
-    lcd.setCursor(0, 0);
-    lcd.print(top);
-    lcd.setCursor(0, 1);
-    lcd.print(bottom);
+    if (top == lastTop && bottom == lastBottom && millis() - lastLCDRefresh < LCD_REFRESH_MS) return;
+    Wire.beginTransmission(lcdAddress);
+    if (Wire.endTransmission() != 0) {
+        lcd = nullptr;
+        lastLCDProbe = millis();
+        Serial.println("LCD lost I2C connection.");
+        return;
+    }
+    lcd->setCursor(0, 0);
+    lcd->print(top);
+    lcd->setCursor(0, 1);
+    lcd->print(bottom);
     lastTop = top;
     lastBottom = bottom;
+    lastLCDRefresh = millis();
 }
 
 bool validMachine(const String& machine) {
@@ -449,16 +488,12 @@ void setup() {
     state.enabled = true;
     Serial.begin(115200);
     keypad.setDebounceTime(50);
+    delay(1000);
     Wire.begin(21, 22);
-    Wire.setTimeOut(10);
-    Wire.beginTransmission(LCD_ADDRESS);
-    lcdReady = Wire.endTransmission() == 0;
-    if (lcdReady) {
-        lcd.init();
-        lcd.backlight();
-    } else {
-        Serial.println("LCD unavailable. Check I2C wiring and address.");
-    }
+    Wire.setClock(100000);
+    Wire.setTimeOut(50);
+    serviceLCD(true);
+    renderLCD();
     esp_timer_create_args_t timer = {};
     timer.callback = pumpCutoff;
     timer.name = "pump-cutoff";
@@ -493,6 +528,7 @@ void loop() {
     portEXIT_CRITICAL(&pumpLock);
     if (cutoff) showNotice("Pump time limit");
     if (boardQueue) xQueueOverwrite(boardQueue, &state);
+    serviceLCD();
     renderLCD();
     delay(10);
 }
