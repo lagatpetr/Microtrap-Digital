@@ -53,6 +53,10 @@
     <section class="card spaced">
         <div class="section-heading"><h2>Pump controls</h2><span id="controller-connection" class="badge">Checking…</span></div>
         <p id="controller-state" aria-live="polite"></p>
+        <p id="controller-pair-help" class="notice" hidden>
+            To enable website pump controls, open Serial Monitor for the main ESP32 at 115200 baud.
+            Send <kbd>P</kbd>, open the pairing link it prints, and choose <strong>Pair controller</strong>.
+        </p>
         <div class="actions">
             <button type="button" data-controller="enable" disabled>Enable machine</button>
             <button type="button" data-controller="standby" class="secondary" disabled>Standby</button>

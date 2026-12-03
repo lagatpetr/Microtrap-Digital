@@ -19,6 +19,7 @@ if (workspace) {
     const pumpButtons = [...workspace.querySelectorAll("button[data-controller]")];
     const pumpConnection = document.getElementById("controller-connection");
     const pumpState = document.getElementById("controller-state");
+    const pumpPairHelp = document.getElementById("controller-pair-help");
     const pumpFeedback = document.getElementById("controller-feedback");
 
     let state = null;
@@ -89,6 +90,7 @@ if (workspace) {
         const controllerOnline = controller?.online || data.controller_device?.online;
         pumpConnection.textContent = controllerOnline ? "Online" : "Offline";
         pumpConnection.className = `badge ${controllerOnline ? "online" : "offline"}`;
+        pumpPairHelp.hidden = !controllerOnline || Boolean(controller?.online);
         pumpState.textContent = !controller?.online ? (controllerOnline ? "Connected · keypad control" : "") : [
             controller.enabled ? "Machine enabled" : "Standby",
             controller.running_pump ? `Pump ${controller.running_pump} running`
