@@ -5,6 +5,7 @@
 #include <WiFiClientSecure.h>
 #include <ArduinoJson.h>
 #include "driver/gpio.h"
+#include "esp_err.h"
 #include "esp_timer.h"
 #include "esp_camera.h"
 
@@ -36,6 +37,7 @@ bool previewAnnounced = false;
 unsigned long lastPreview = 0;
 constexpr unsigned long PREVIEW_INTERVAL = 2500;
 constexpr unsigned long POLL_INTERVAL = 2500;
+constexpr unsigned long CAMERA_RETRY_INTERVAL = 15000;
 constexpr int64_t FLASH_TIMEOUT_US = 20000000;
 portMUX_TYPE flashLock = portMUX_INITIALIZER_UNLOCKED;
 int64_t flashDeadline = 0;
@@ -57,6 +59,7 @@ PendingCommand pending;
 
 unsigned long lastHeartbeat = 0;
 unsigned long lastReconnect = 0;
+unsigned long lastCameraAttempt = 0;
 
 const unsigned long RECONNECT_INTERVAL = 10000;
 
@@ -240,8 +243,9 @@ bool setupCamera() {
     if (error != ESP_OK) {
 
         Serial.printf(
-            "Camera initialization failed: 0x%x\n",
-            error
+            "Camera initialization failed: 0x%x (%s). The board will retry automatically.\n",
+            error,
+            esp_err_to_name(error)
         );
 
         return false;
@@ -534,6 +538,7 @@ void setup() {
     Serial.println("Microtrap Digital | ESP32-CAM");
     setupWiFi(false);
     cameraReady = setupCamera();
+    lastCameraAttempt = millis();
     sendHeartbeat();
     lastHeartbeat = millis();
 }
@@ -556,6 +561,11 @@ void loop() {
                            (command == '1' ? "Local flashlight ON" : "Local flashlight OFF") :
                            "Flashlight safety timer unavailable.");
         }
+    }
+
+    if (!cameraReady && millis() - lastCameraAttempt >= CAMERA_RETRY_INTERVAL) {
+        cameraReady = setupCamera();
+        lastCameraAttempt = millis();
     }
 
     if (WiFi.status() != WL_CONNECTED) {
