@@ -120,6 +120,21 @@ class ParticleAnalysis(Base):
     message: Mapped[str | None]
 
 
+class CaptureLabReport(Base):
+    __tablename__ = "capture_lab_reports"
+    photo_id: Mapped[str] = mapped_column(ForeignKey("photographs.id"), primary_key=True)
+    status: Mapped[str] = mapped_column(String(12), index=True)
+    available_at: Mapped[float]
+    attempts: Mapped[int] = mapped_column(default=0)
+    claim_id: Mapped[str | None] = mapped_column(String(32))
+    completed_at: Mapped[float | None]
+    model: Mapped[str | None]
+    observations: Mapped[str | None]
+    message: Mapped[str | None]
+    image: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+    pdf: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True)
+
+
 class Report(Base):
     __tablename__ = "reports"
     id: Mapped[str] = mapped_column(String(36), primary_key=True)

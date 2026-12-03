@@ -118,6 +118,16 @@ if (workspace) {
                 }[photo.analysis_status] || "Analysis");
                 analysis.href = `/analysis/${photo.id}`;
                 caption.append(download, document.createTextNode(" · "), analysis);
+                if (photo.lab_status) {
+                    const report = element("a", {
+                        queued: "Lab report queued",
+                        processing: "Preparing lab report",
+                        completed: "View lab report",
+                        failed: "Lab report unavailable",
+                    }[photo.lab_status]);
+                    report.href = `/captures/${photo.id}/lab-report`;
+                    caption.append(document.createTextNode(" · "), report);
+                }
                 figure.append(viewer, caption);
                 return figure;
             });

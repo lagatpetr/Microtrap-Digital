@@ -37,6 +37,8 @@ Use the existing `microtrap-digital` web service and its repository. The build a
 | Variable | Purpose |
 | --- | --- |
 | `DATABASE_URL` | PostgreSQL connection string for durable cloud storage. `postgres://`, `postgresql://` and `postgresql+psycopg://` URLs work with Psycopg 3. Locally the default is `instance/microtrap.sqlite3`. |
+| `ANTHROPIC_API_KEY` | Server-side secret that enables automatic Claude visual observations for new captures. |
+| `ANTHROPIC_LAB_MODEL` | Optional Claude model ID for the capture reports. Defaults to `claude-haiku-4-5-20251001`. |
 | `SECRET_KEY` | Stable random secret for signed sessions. Set this on Render and keep it out of source control. The app generates a temporary process secret if unset. |
 | `PUBLIC_BASE_URL` | HTTPS origin used in password setup and reset links. Defaults to the Render service's external URL. |
 | `RESEND_API_KEY` | Resend API key for password reset email. Store it as a secret. |
@@ -88,6 +90,10 @@ Device requests originate from the board. The researcher’s browser never conne
 The server records the image receipt timestamp in UTC. The camera journals the last attempted command ID so a reboot does not rerun an ambiguous capture or flashlight command.
 
 ## AI detection and technician workflow
+
+When the Anthropic key is configured, each new capture also queues an automatic lab report. The worker sends the captured JPEG to Claude for limited visual observations and a suggested crop. Microtrap makes the lab-style detail image from the original pixels and labels it as digitally enlarged. Use the **Lab report** link in Live Camera or **Reports** to download the PDF. It includes the original, the crop, and the observations. Generated water-test reports include completed lab observations and enlarged crops for their associated photos. The original remains available separately. The report assigns no physical scale or polymer identity to the enlargement.
+
+The automatic lab report works independently of the evaluated particle detector described below. Processing only applies to new captures and uses the configured Anthropic account.
 
 **Capture photograph** saves the original and queues screening automatically. **AI Analysis** shows each capture's status, then displays numbered boxes, class counts and detector scores when the worker finishes. Earlier captures can be queued from their analysis page. Reports include completed findings per photograph, since several views of one membrane can overlap.
 

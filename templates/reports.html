@@ -1,7 +1,19 @@
 {% extends 'base.html' %}
 {% block title %}Reports{% endblock %}
 {% block content %}
-<div class="page-heading"><div><h1>Reports</h1><p>Open or download a saved water sample screening report.</p></div>
+<div class="page-heading"><div><h1>Reports</h1><p>Open or download water-test and automatic capture reports.</p></div>
 <a href="{{ url_for('research.history') }}">Research history</a></div>
-<section class="card">{% include 'report_rows.html' %}</section>
+<section class="card"><h2>Water-test reports</h2>{% include 'report_rows.html' %}</section>
+<section class="card spaced">
+    <h2>Automatic capture lab reports</h2>
+    <ul class="records">
+        {% for photo_id, machine, received_at, status in capture_reports %}
+        <li>
+            <a href="{{ url_for('lab.report', photo_id=photo_id) }}">{{ machine }} · <time datetime="{{ received_at|iso_timestamp }}"></time></a>
+            <span class="badge {{ status }}">{{ status|capitalize }}</span>
+            {% if status == 'completed' %}<a href="{{ url_for('lab.report', photo_id=photo_id, file='pdf') }}">Download PDF</a>{% endif %}
+        </li>
+        {% else %}<li>No automatic capture reports yet.</li>{% endfor %}
+    </ul>
+</section>
 {% endblock %}

@@ -17,7 +17,8 @@ from sqlalchemy.schema import CreateSchema, DropSchema
 
 from app import create_app
 from analysis_worker import claim, finish, process_one
-from models import Base, ParticleAnalysis, database
+from lab_reports import ClaudeError, process_one as process_lab_report, summarize
+from models import Base, CaptureLabReport, ParticleAnalysis, database
 from report_generator import default_narrative
 
 
@@ -442,6 +443,61 @@ class CameraResearchWorkflow(unittest.TestCase):
                 with self.assertLogs("analysis_worker", level="ERROR"):
                     self.assertTrue(process_one(detector, "MT-001", "test-fixture", "a" * 64))
         self.assertEqual(self.state()["photos"][0]["analysis_status"], "failed")
+
+    def test_capture_automatically_prepares_a_scoped_lab_pdf(self):
+        self.csrf = self.login()
+        sample = self.create_test()
+        self.heartbeat()
+        photo = self.queue("capture", sample)
+        self.heartbeat()
+        self.assertEqual(self.capture(photo).status_code, 200)
+        self.assertEqual(self.capture(photo).status_code, 200)
+        self.assertEqual(self.state()["photos"][0]["lab_status"], "queued")
+        url = f"/captures/{photo}/lab-report"
+        self.assertIn(b"Lab report queued", self.client.get(url).data)
+        self.assertEqual(self.client.get(url + "?file=pdf").status_code, 404)
+
+        fixture = dict(scene="filter_not_visible", quality="insufficient_detail",
+                       features=["specks"], focus_x=0, focus_y=0)
+        self.assertEqual(summarize(fixture)[1], (.5, .5))
+        self.assertNotIn("speck", summarize(fixture)[0])
+        with self.app.app_context(), patch("lab_reports.read_observations", return_value=fixture) as claude:
+            self.assertTrue(process_lab_report("test-key", "claude-fixture"))
+            self.assertFalse(process_lab_report("test-key", "claude-fixture"))
+            claude.assert_called_once_with("test-key", "claude-fixture", self.evidence_bytes)
+        page = self.client.get(url)
+        self.assertIn(b"Digitally enlarged crop", page.data)
+        self.assertIn(b"could not be identified", page.data)
+        self.assertEqual(self.client.get(f"/photographs/{photo}").data, self.evidence_bytes)
+        self.assertEqual(self.client.get(url + "?file=image").mimetype, "image/jpeg")
+        pdf = self.client.get(url + "?file=pdf")
+        self.assertEqual(pdf.mimetype, "application/pdf")
+        self.assertGreaterEqual(len(re.findall(rb"/Subtype\s*/Image\b", pdf.data)), 2)
+        self.assertEqual(self.board.get(url + "?file=pdf").status_code, 302)
+        technician = self.app.test_client()
+        self.login("technician", technician)
+        self.assertEqual(technician.get(url + "?file=pdf").status_code, 404)
+
+        result = self.client.post(f"/tests/{sample}/report", data={**default_narrative(), "csrf": self.csrf})
+        self.assertEqual(result.status_code, 302)
+        pdf = self.client.get(result.headers["Location"] + "?file=download")
+        self.assertGreaterEqual(len(re.findall(rb"/Subtype\s*/Image\b", pdf.data)), 2)
+
+    def test_temporary_claude_failure_requeues_without_losing_capture(self):
+        self.csrf = self.login()
+        self.heartbeat()
+        photo = self.queue("capture")
+        self.heartbeat()
+        self.capture(photo)
+        with self.app.app_context(), patch("lab_reports.read_observations",
+                                          side_effect=ClaudeError("Claude unavailable.", retry=True)):
+            self.assertTrue(process_lab_report("test-key", "claude-fixture"))
+            self.assertFalse(process_lab_report("test-key", "claude-fixture"))
+            with database() as db:
+                job = db.get(CaptureLabReport, photo)
+                self.assertEqual(job.status, "queued")
+                self.assertEqual(job.attempts, 1)
+        self.assertEqual(self.client.get(f"/photographs/{photo}").data, self.evidence_bytes)
 
     def test_technician_dataset_annotation_and_yolo_export(self):
         token = self.login("technician")

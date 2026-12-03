@@ -67,9 +67,11 @@ def details(rows):
     return table
 
 
-def build_pdf(reference, generated_at, test, narrative, photos, screenings=None, annotations=None):
+def build_pdf(reference, generated_at, test, narrative, photos, screenings=None, annotations=None,
+              capture_details=None):
     screenings = screenings or {}
     annotations = annotations or {}
+    capture_details = capture_details or {}
     output = io.BytesIO()
     title = "Microtrap Digital — Water Sample Screening Report"
     doc = SimpleDocTemplate(output, pagesize=A4, title=title, author="Microtrap Digital",
@@ -137,6 +139,13 @@ def build_pdf(reference, generated_at, test, narrative, photos, screenings=None,
             story.append(KeepTogether([annotated, Spacer(1, 5),
                                        text(f"Figure {number}. Model overlay of suspected particles", "small"),
                                        Spacer(1, 13)]))
+        if number in capture_details:
+            image, observation = capture_details[number]
+            story.append(KeepTogether([
+                fitted_image(image, 275), Spacer(1, 5),
+                text(f"Figure {number}. Digitally enlarged crop. Physical scale uncalibrated.", "small"),
+                Spacer(1, 5), text(f"Claude visual observations: {observation}"), Spacer(1, 10),
+            ]))
     story.extend([
         text("Interpretation", "section"), text(narrative["interpretation"]),
         text("Recommendations", "section"), text(narrative["recommendations"]),
@@ -150,4 +159,38 @@ def build_pdf(reference, generated_at, test, narrative, photos, screenings=None,
                                ("Reviewed by signature", "________________________________")])]),
     ])
     doc.build(story, onFirstPage=footer, onLaterPages=footer)
+    return output.getvalue()
+
+
+def fitted_image(data, max_height):
+    figure = Image(io.BytesIO(data))
+    scale = min(WIDTH / figure.imageWidth, max_height / figure.imageHeight)
+    figure.drawWidth = figure.imageWidth * scale
+    figure.drawHeight = figure.imageHeight * scale
+    figure.hAlign = "LEFT"
+    return figure
+
+
+def build_capture_pdf(photo, detail, observations, model, completed_at):
+    output = io.BytesIO()
+    title = "Microtrap Digital — Capture Lab Report"
+    doc = SimpleDocTemplate(output, pagesize=A4, title=title, author="Microtrap Digital",
+                            leftMargin=MARGIN, rightMargin=MARGIN, topMargin=44, bottomMargin=44)
+    story = [
+        text(title, "title"),
+        details([("Capture ID", photo.id), ("Machine ID", photo.machine_id),
+                 ("Sample ID", photo.sample_id or "No associated water test"),
+                 ("Captured", utc(photo.received_at)), ("Generated", utc(completed_at))]),
+        text("Original camera photograph", "section"),
+        text(f"{photo.width} × {photo.height} pixels", "small"),
+        fitted_image(photo.jpeg, 170),
+        text("Enlarged image detail", "section"),
+        text("Digitally cropped and enlarged from the original. Physical scale uncalibrated.", "small"),
+        fitted_image(detail, 205),
+        text("Claude visual observations", "section"),
+        text(observations),
+        text(f"Model {model}. Optical observations alone cannot establish material composition, "
+             "microplastic counts, particle size, or water safety.", "small"),
+    ]
+    doc.build(story)
     return output.getvalue()

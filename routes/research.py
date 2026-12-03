@@ -8,7 +8,7 @@ from uuid import uuid4
 from flask import Blueprint, abort, g, redirect, render_template, request, send_file, url_for
 from sqlalchemy import select, update
 
-from models import ParticleAnalysis, Photograph, Report, WaterTest, database
+from models import CaptureLabReport, ParticleAnalysis, Photograph, Report, WaterTest, database
 from report_generator import build_pdf, default_narrative
 from routes.analysis import annotated_jpeg
 from routes.auth import assigned, machine_id, signed_in
@@ -147,7 +147,12 @@ def report_list(scope):
 def reports():
     with database() as db:
         items = db.execute(report_list(WaterTest.machine_id.in_(g.machines))).all()
-    return render_template("reports.html", reports=items)
+        captures = db.execute(select(Photograph.id, Photograph.machine_id, Photograph.received_at,
+                                     CaptureLabReport.status)
+                              .join(CaptureLabReport, CaptureLabReport.photo_id == Photograph.id)
+                              .where(Photograph.machine_id.in_(g.machines))
+                              .order_by(Photograph.received_at.desc()).limit(50)).all()
+    return render_template("reports.html", reports=items, capture_reports=captures)
 
 
 @bp.route("/tests/<sample_id>/report", methods=["GET", "POST"])
@@ -165,14 +170,18 @@ def report_form(sample_id):
                     error = f"{label} must be provided and fit within {limit} characters."
                     break
             if not error:
-                photo_rows = db.execute(select(Photograph, ParticleAnalysis)
+                photo_rows = db.execute(select(Photograph, ParticleAnalysis, CaptureLabReport)
                                         .outerjoin(ParticleAnalysis, ParticleAnalysis.photo_id == Photograph.id)
+                                        .outerjoin(CaptureLabReport, CaptureLabReport.photo_id == Photograph.id)
                                         .where(Photograph.sample_id == sample_id)
                                         .order_by(Photograph.received_at, Photograph.id)).all()
-                photos = [(p.received_at, p.width, p.height, p.jpeg) for p, _ in photo_rows]
+                photos = [(p.received_at, p.width, p.height, p.jpeg) for p, _, _ in photo_rows]
                 screenings = {number: (result.model_version, result.threshold, json.loads(result.detections))
-                              for number, (_, result) in enumerate(photo_rows, 1)
+                              for number, (_, result, _) in enumerate(photo_rows, 1)
                               if result and result.status == "completed"}
+                capture_details = {number: (lab.image, lab.observations)
+                                   for number, (_, _, lab) in enumerate(photo_rows, 1)
+                                   if lab and lab.status == "completed"}
         else:
             previous = db.scalar(select(Report).where(Report.sample_id == sample_id)
                                  .order_by(Report.created_at.desc()).limit(1))
@@ -188,7 +197,7 @@ def report_form(sample_id):
         now = time.time()
         annotations = {number: annotated_jpeg(photos[number - 1][3], detections)
                        for number, (_, _, detections) in screenings.items() if detections}
-        pdf = build_pdf(report_id, now, test, narrative, photos, screenings, annotations)
+        pdf = build_pdf(report_id, now, test, narrative, photos, screenings, annotations, capture_details)
         with database() as db:
             db.add(Report(id=report_id, sample_id=sample_id, created_at=now, pdf=pdf, **narrative))
         return redirect(url_for("research.read_report", report_id=report_id))
