@@ -11,6 +11,7 @@ from uuid import uuid4
 from zipfile import ZipFile
 
 from PIL import Image
+from reportlab import rl_config
 from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
 from sqlalchemy.schema import CreateSchema, DropSchema
@@ -345,8 +346,9 @@ class CameraResearchWorkflow(unittest.TestCase):
         self.assertIn(photo.encode(), self.client.get(f"/tests/{sample}").data)
         self.assertEqual(self.board.get(f"/photographs/{photo}").status_code, 302)
 
-        response = self.client.post(f"/tests/{sample}/report", data={**default_narrative(),
-                                                                     "csrf": self.csrf})
+        with patch.object(rl_config, "pageCompression", 0):
+            response = self.client.post(f"/tests/{sample}/report", data={**default_narrative(),
+                                                                         "csrf": self.csrf})
         self.assertEqual(response.status_code, 302)
         url = response.headers["Location"]
         self.assertRegex(url, r"/reports/RPT-[0-9A-F]{32}$")
@@ -356,6 +358,7 @@ class CameraResearchWorkflow(unittest.TestCase):
         self.assertTrue(response.data.startswith(b"%PDF-"))
         self.assertRegex(response.data, rb"/Subtype\s*/Image\b")
         self.assertIn(b"/MediaBox [ 0 0 595.2756 841.8898 ]", response.data)
+        self.assert_sample_details_in_pdf(response.data, sample)
         self.assertEqual(self.client.get(url).status_code, 200)
         self.assertIn(url.encode(), self.client.get("/reports").data)
 
@@ -475,9 +478,11 @@ class CameraResearchWorkflow(unittest.TestCase):
         self.assertEqual(self.client.get(url + "?file=image").mimetype, "image/jpeg")
         with self.app.app_context(), database() as db:
             db.get(CaptureLabReport, photo).pdf = b"legacy PDF snapshot"
-        pdf = self.client.get(url + "?file=pdf")
+        with patch.object(rl_config, "pageCompression", 0):
+            pdf = self.client.get(url + "?file=pdf")
         self.assertEqual(pdf.mimetype, "application/pdf")
         self.assertTrue(pdf.data.startswith(b"%PDF-"))
+        self.assert_sample_details_in_pdf(pdf.data, sample)
         self.assertGreaterEqual(len(re.findall(rb"/Subtype\s*/Image\b", pdf.data)), 2)
         self.assertEqual(self.board.get(url + "?file=pdf").status_code, 302)
         technician = self.app.test_client()
@@ -488,6 +493,15 @@ class CameraResearchWorkflow(unittest.TestCase):
         self.assertEqual(result.status_code, 302)
         pdf = self.client.get(result.headers["Location"] + "?file=download")
         self.assertGreaterEqual(len(re.findall(rb"/Subtype\s*/Image\b", pdf.data)), 2)
+
+    def assert_sample_details_in_pdf(self, pdf, sample_id):
+        fields = ("title", "institution", "water_source", "location", "collection_date",
+                  "test_date", "researcher", "contact", "observations")
+        values = [FORM[field] for field in fields]
+        values.extend([f"{FORM['volume']} mL", f"{FORM['pore_size']} ", FORM["machine_id"], sample_id])
+        for value in values:
+            with self.subTest(pdf_value=value):
+                self.assertIn(value.encode(), pdf)
 
     def test_temporary_claude_failure_requeues_without_losing_capture(self):
         self.csrf = self.login()

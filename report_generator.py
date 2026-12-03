@@ -121,12 +121,18 @@ def details(rows):
 
 
 def sample_details(test):
-    return [
-        ("Institution", test.institution), ("Water test", test.title),
-        ("Water source", test.water_source), ("Collection point", test.location),
+    rows = [
+        ("Water test title", test.title), ("Institution or organisation", test.institution),
+        ("Water source", test.water_source), ("Collection location", test.location),
+        ("Collection date", test.collection_date), ("Test date", test.test_date),
         ("Sample volume", f"{test.volume} mL" if test.volume else None),
+        ("Filter membrane pore size", f"{test.pore_size} µm" if test.pore_size else None),
+        ("Researcher name", test.researcher),
         ("Sample reference", test.id), ("Equipment", f"Microtrap {test.machine_id}"),
     ]
+    if test.contact:
+        rows.append(("Contact information", test.contact))
+    return rows
 
 
 def metric_cards(particle_label, particles, categories):
@@ -214,9 +220,7 @@ def build_pdf(reference, generated_at, test, narrative, photos, screenings=None,
 
     story.extend([
         text("04 / TEST RECORD", "section"),
-        details([("Collection date", test.collection_date), ("Test date", test.test_date),
-                 ("Filter pore size", f"{test.pore_size} µm" if test.pore_size else None),
-                 ("Researcher", test.researcher), ("Report generated", utc(generated_at))]),
+        text(f"Report generated {utc(generated_at)}", "small"),
         text("Methodology", "section"), text(narrative["methodology"]),
         text("Researcher observations", "section"), text(test.observations),
         text("Interpretation", "section"), text(narrative["interpretation"]),
@@ -236,7 +240,7 @@ def build_capture_pdf(photo, detail, test=None, detections=None):
     sample = sample_details(test) if test else [
         ("Sample reference", "No associated water test"), ("Equipment", f"Microtrap {photo.machine_id}"),
     ]
-    return report_pdf(photo.id, [
+    story = [
         text("Water Sample Screening Report", "title"),
         text("01 / SAMPLE INFORMATION", "section"),
         details([*sample, ("Received", utc(photo.received_at))]),
@@ -246,4 +250,7 @@ def build_capture_pdf(photo, detail, test=None, detections=None):
                        260, "03 / PHOTOGRAPHIC EVIDENCE"),
         evidence_image(detail, "Digitally enlarged crop of the original. Physical scale uncalibrated.", 230),
         text("Confirm polymer composition with laboratory testing.", "small"),
-    ])
+    ]
+    if test and test.observations:
+        story.extend([text("04 / ADDITIONAL OBSERVATIONS", "section"), text(test.observations)])
+    return report_pdf(photo.id, story)

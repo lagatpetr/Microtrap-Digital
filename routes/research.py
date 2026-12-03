@@ -16,7 +16,7 @@ from routes.auth import assigned, machine_id, signed_in
 bp = Blueprint("research", __name__)
 
 FIELDS = (
-    ("institution", "Institution or client", "text", 150),
+    ("institution", "Institution or organisation", "text", 150),
     ("title", "Water test title", "text", 150),
     ("water_source", "Water source", "text", 150),
     ("location", "Collection location", "text", 200),
