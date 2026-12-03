@@ -81,24 +81,26 @@ bool pumpAction(const char* action, bool remote) {
     portENTER_CRITICAL(&pumpLock);
     if (strcmp(action, "stop") == 0 || strcmp(action, "standby") == 0) {
         relaysOff();
-        if (strcmp(action, "standby") == 0) {
-            state.enabled = false;
-            state.selected = 0;
-        }
     } else if (strcmp(action, "enable") == 0) {
         state.enabled = true;
-    } else if (!state.enabled || activePump) {
+    } else if (activePump) {
         accepted = false;
     } else if (strcmp(action, "select_1") == 0 || strcmp(action, "select_2") == 0) {
         state.selected = action[7] - '0';
-    } else if (strcmp(action, "start") == 0 && state.selected && pumpTimerReady && !timedOut) {
-        relaysOff();
-        activePump = state.selected;
-        pumpStart = millis();
-        remotePump = remote;
-        gpio_set_level(RELAYS[activePump - 1], !RELAY_ACTIVE_LOW);
     } else {
-        accepted = false;
+        uint8_t pump = 0;
+        if (strcmp(action, "start") == 0) pump = state.selected;
+        else if (strcmp(action, "start_1") == 0) pump = 1;
+        else if (strcmp(action, "start_2") == 0) pump = 2;
+        accepted = pump && pumpTimerReady && !timedOut;
+        if (accepted) {
+            relaysOff();
+            state.selected = pump;
+            activePump = pump;
+            pumpStart = millis();
+            remotePump = remote;
+            gpio_set_level(RELAYS[activePump - 1], !RELAY_ACTIVE_LOW);
+        }
     }
     if (accepted) ++state.revision;
     portEXIT_CRITICAL(&pumpLock);
@@ -147,20 +149,18 @@ char pressedKey() {
 
 void handleKey(char key) {
     switch (key) {
-        case 'A': pumpAction("enable", false); break;
-        case '0': pumpAction("standby", false); break;
         case '1':
         case '2':
             if (!pumpAction(key == '1' ? "select_1" : "select_2", false)) {
-                showNotice(state.enabled ? "Stop pump first" : "Press A first");
+                showNotice("Stop pump first");
             }
             break;
         case '*':
             if (!pumpAction("start", false)) {
-                showNotice(!state.enabled ? "Press A first" :
-                           !state.selected ? "Select pump 1/2" : "Pump unavailable");
+                showNotice(!state.selected ? "Select pump 1/2" : "Pump unavailable");
             }
             break;
+        case '0':
         case '#': pumpAction("stop", false); showNotice("Pumps stopped"); break;
         case '5':
         case '6':
@@ -211,8 +211,8 @@ void acceptCloudState() {
 
 void renderLCD() {
     if (!lcdReady) return;
-    String top = state.enabled ? "Microtrap is on" : "Standby";
-    String bottom = state.enabled ? "Select pump 1/2" : "Press A to enable";
+    String top = "Microtrap is on";
+    String bottom = "Select pump 1/2";
     if (state.selected) bottom = "Pump " + String(state.selected) + " selected";
     if (captureRequested) {
         top = "Capturing";
@@ -453,6 +453,7 @@ void setup() {
         gpio_set_level(pin, RELAY_ACTIVE_LOW);
         gpio_set_direction(pin, GPIO_MODE_OUTPUT);
     }
+    state.enabled = true;
     Serial.begin(115200);
     for (uint8_t pin : ROW_PINS) pinMode(pin, INPUT);
     for (uint8_t pin : COL_PINS) pinMode(pin, INPUT_PULLUP);

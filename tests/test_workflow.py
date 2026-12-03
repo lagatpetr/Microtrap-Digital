@@ -154,13 +154,13 @@ class CameraResearchWorkflow(unittest.TestCase):
         self.assertTrue(state["controller_device"]["online"])
         self.assertIsNone(state["controller"])
         self.assertEqual(self.client.post("/api/controllers/MT-001/commands", headers={"X-CSRF-Token": csrf},
-                                          json={"action": "start"}).status_code, 409)
+                                          json={"action": "start_1"}).status_code, 409)
 
     def test_controller_commands_require_authorization_and_respect_local_stop(self):
         csrf = self.login()
         token = "a" * 64
         path = "/api/device/controllers/MT-001/heartbeat"
-        status = dict(boot_id="a" * 32, revision=1, enabled=True, selected_pump=1, running_pump=0)
+        status = dict(boot_id="a" * 32, revision=1, enabled=True, selected_pump=0, running_pump=0)
         self.assertEqual(self.board.post(path, json=status, headers={"Authorization": f"Bearer {token}"}).status_code, 401)
         headers = self.pair_controller(token, csrf)
 
@@ -176,24 +176,33 @@ class CameraResearchWorkflow(unittest.TestCase):
         self.assertEqual(self.board.post(path, json=status).status_code, 401)
         self.assertEqual(self.board.post(path.replace("MT-001", "MT-002"), headers=headers,
                                          json=status).status_code, 401)
-        self.assertEqual(command("start").status_code, 409)
+        self.assertEqual(command("start_1").status_code, 409)
         self.assertIsNone(poll())
-        self.assertEqual(self.state()["controller"]["selected_pump"], 1)
+        self.assertEqual(self.state()["controller"]["selected_pump"], 0)
         self.assertEqual(self.client.post("/api/controllers/MT-001/commands",
-                                          json={"action": "start"}).status_code, 400)
-        start = command("start")
+                                          json={"action": "start_1"}).status_code, 400)
+        start = command("start_1")
         self.assertEqual(start.status_code, 202)
-        self.assertEqual(poll()["id"], start.json["id"])
+        pending = poll()
+        self.assertEqual(pending["id"], start.json["id"])
+        self.assertEqual(pending["action"], "start_1")
         self.assertIsNone(poll(revision=2))
         self.assertEqual(self.state()["controller"]["command_status"], "rejected")
 
-        self.assertEqual(command("start").status_code, 202)
+        start = command("start_2")
+        self.assertEqual(start.status_code, 202)
+        self.assertEqual(poll(revision=2)["action"], "start_2")
+        self.assertIsNone(poll(revision=3, selected_pump=2, running_pump=2,
+                               ack_id=start.json["id"], ack_status="completed"))
+        self.assertEqual(command("start_1").status_code, 409)
         stop = command("stop")
         self.assertEqual(stop.status_code, 202)
-        self.assertEqual(poll(revision=2)["action"], "stop")
-        self.assertIsNone(poll(revision=3, ack_id=stop.json["id"], ack_status="completed"))
+        self.assertEqual(poll(revision=3, selected_pump=2, running_pump=2)["action"], "stop")
+        self.assertIsNone(poll(revision=4, selected_pump=2, ack_id=stop.json["id"], ack_status="completed"))
         self.assertEqual(self.state()["controller"]["command_status"], "completed")
-        self.assertEqual(command("start").status_code, 202)
+        self.assertEqual(command("start_1").status_code, 202)
+        self.assertEqual(command("stop").status_code, 202)
+        self.assertEqual(poll(revision=4)["action"], "stop")
         self.assertIsNone(poll(boot_id="b" * 32, revision=0, enabled=False, selected_pump=0))
         self.assertEqual(self.state()["controller"]["command_status"], "expired")
 

@@ -15,8 +15,9 @@ from models import Command, Controller, ControllerCredential, ParticleAnalysis, 
 from routes.auth import assigned, machine_id, signed_in
 
 bp = Blueprint("controller", __name__)
-ACTIONS = {"enable", "standby", "select_1", "select_2", "start", "stop"}
+START_ACTIONS = {"start", "start_1", "start_2"}
 STOP_ACTIONS = {"stop", "standby"}
+ACTIONS = START_ACTIONS | STOP_ACTIONS | {"enable", "select_1", "select_2"}
 HEARTBEAT_TIMEOUT = 8
 COMMAND_TIMEOUT = 5
 PAIRING_TIMEOUT = 600
@@ -188,10 +189,10 @@ def queue_command(machine):
         pending = row.command_status == "pending" and row.command_expires > now
         if action not in STOP_ACTIONS and pending:
             abort(409, "A controller command is already pending.")
-        if action == "start" and (not row.enabled or not row.selected_pump or row.running_pump):
-            abort(409, "Enable the machine, select a pump, and make sure both pumps are stopped.")
-        if action.startswith("select_") and (not row.enabled or row.running_pump):
-            abort(409, "Enable the machine and stop the running pump before changing selection.")
+        if row.running_pump and (action in START_ACTIONS or action.startswith("select_")):
+            abort(409, "Stop the running pump before selecting or starting a pump.")
+        if action == "start" and not row.selected_pump:
+            abort(409, "Select a pump first.")
         command_id = uuid4().hex
         match = (Controller.command_id == row.command_id, Controller.boot_id == row.boot_id)
         result = db.execute(update(Controller).where(Controller.machine_id == machine, *match)

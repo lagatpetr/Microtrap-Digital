@@ -65,13 +65,11 @@ if (workspace) {
         const controller = state?.controller;
         for (const button of pumpButtons) {
             const action = button.dataset.controller;
-            const stopping = action === "stop" || action === "standby";
+            const stopping = action === "stop";
             const pumping = controller?.running_pump > 0;
             button.disabled = !controller?.online || controllerSending
                 || (!stopping && action !== "set_sample" && controller.command_status === "pending")
-                || (action === "enable" && controller.enabled)
-                || (action.startsWith("select_") && (!controller.enabled || pumping))
-                || (action === "start" && (!controller.enabled || !controller.selected_pump || pumping));
+                || (action.startsWith("start_") && pumping);
         }
     }
 
@@ -92,9 +90,8 @@ if (workspace) {
         pumpConnection.className = `badge ${controllerOnline ? "online" : "offline"}`;
         pumpPairHelp.hidden = !controllerOnline || Boolean(controller?.online);
         pumpState.textContent = !controller?.online ? (controllerOnline ? "Connected · keypad control" : "") : [
-            controller.enabled ? "Machine enabled" : "Standby",
             controller.running_pump ? `Pump ${controller.running_pump} running`
-                : controller.selected_pump ? `Pump ${controller.selected_pump} selected` : "No pump selected",
+                : "Pumps stopped",
             controller.sample_id ? `Keypad sample ${controller.sample_id}` : "",
             controller.command_status ? `Last command ${controller.command_status}` : "",
         ].filter(Boolean).join(" · ");
