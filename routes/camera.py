@@ -24,7 +24,7 @@ START_PREVIEW_ACTIONS = {"start_preview", "start_live"}
 ACTIONS = {
     "start_preview": "Start preview", "stop_preview": "Stop preview",
     "start_live": "Start live camera",
-    "flash_on": "Flashlight on", "flash_off": "Flashlight off", "capture": "Capture photograph",
+    "flash_on": "Flashlight on", "flash_off": "Flashlight off", "capture": "Screen water sample",
 }
 TOKEN = re.compile(r"[0-9a-f]{32}")
 

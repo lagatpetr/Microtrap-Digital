@@ -265,7 +265,7 @@ if (workspace) {
         const version = generation;
         sending = true;
         setButtons();
-        feedback.textContent = "Sending capture request…";
+        feedback.textContent = "Sending screening request…";
         try {
             await requestJSON(`${apiPath()}/commands`, {
                 method: "POST",
@@ -273,7 +273,7 @@ if (workspace) {
                 body: JSON.stringify({action: "capture", sample_id: sample.value}),
             });
             if (version === generation) {
-                feedback.textContent = "Capture queued. Check camera responses for its status.";
+                feedback.textContent = "Sample capture queued for screening.";
                 state = null;
             }
         } catch (error) {

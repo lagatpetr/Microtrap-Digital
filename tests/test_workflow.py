@@ -455,7 +455,7 @@ class CameraResearchWorkflow(unittest.TestCase):
             self.assertEqual(self.preview(command).status_code, 409)
         self.assertEqual(self.state()["photos"], [])
         camera_page = self.client.get("/camera").data
-        self.assertIn(b'data-action="capture"', camera_page)
+        self.assertIn(b'data-action="capture" type="button" disabled>Screen water sample', camera_page)
         self.assertNotIn(b'data-action="start_preview"', camera_page)
         self.assertNotIn(b'data-action="flash_on"', camera_page)
 
