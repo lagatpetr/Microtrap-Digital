@@ -1,5 +1,6 @@
 #include <ArduinoJson.h>
 #include <HTTPClient.h>
+#include <Keypad.h>
 #include <LiquidCrystal_I2C.h>
 #include <Preferences.h>
 #include <WiFi.h>
@@ -17,17 +18,23 @@ constexpr char SERVER[] = "https://microtrap-digital.onrender.com";
 constexpr char SETUP_SSID[] = "Microtrap-Setup";
 constexpr char SETUP_PASSWORD[] = "12345678";
 constexpr gpio_num_t RELAYS[] = {GPIO_NUM_32, GPIO_NUM_33};
-constexpr uint8_t ROW_PINS[] = {13, 14, 18, 19};
-constexpr uint8_t COL_PINS[] = {23, 25, 26, 27};
-constexpr char KEYS[4][4] = {
-    {'1', '2', '3', 'A'}, {'4', '5', '6', 'B'},
-    {'7', '8', '9', 'C'}, {'*', '0', '#', 'D'},
+const byte ROWS = 4;
+const byte COLS = 4;
+char keys[ROWS][COLS] = {
+    {'D', 'C', 'B', 'A'},
+    {'#', '9', '6', '3'},
+    {'0', '8', '5', '2'},
+    {'*', '7', '4', '1'}
 };
+byte rowPins[ROWS] = {13, 14, 26, 4};
+byte colPins[COLS] = {18, 19, 23, 25};
+Keypad keypad = Keypad(makeKeymap(keys), rowPins, colPins, ROWS, COLS);
 constexpr uint8_t LCD_ADDRESS = 0x27;
 constexpr uint8_t LCD_COLUMNS = 16;
 constexpr uint8_t LCD_ROWS = 2;
-constexpr bool RELAY_ACTIVE_LOW = true;
-constexpr unsigned long PUMP_LIMIT_MS = 30000;
+constexpr uint32_t RELAY_ON = HIGH;
+constexpr uint32_t RELAY_OFF = LOW;
+constexpr unsigned long MAX_RUN_TIME = 10000;
 constexpr unsigned long REMOTE_LINK_LIMIT_MS = 8000;
 constexpr unsigned long POLL_MS = 1600;
 constexpr unsigned long PRESENCE_MS = 10000;
@@ -43,6 +50,7 @@ unsigned long pumpStart = 0;
 unsigned long lastCloudContact = 0;
 bool remotePump = false;
 bool timedOut = false;
+bool connectionChanged = false;
 BoardState state = {};
 CloudState cloud = {};
 bool captureRequested = false;
@@ -55,15 +63,23 @@ unsigned long noticeAt = 0;
 String lastTop, lastBottom;
 
 void relaysOff() {
-    for (gpio_num_t pin : RELAYS) gpio_set_level(pin, RELAY_ACTIVE_LOW);
+    for (gpio_num_t pin : RELAYS) gpio_set_level(pin, RELAY_OFF);
     activePump = 0;
     remotePump = false;
+}
+
+void stopForConnectionChange() {
+    portENTER_CRITICAL(&pumpLock);
+    relaysOff();
+    connectionChanged = true;
+    lastCloudContact = 0;
+    portEXIT_CRITICAL(&pumpLock);
 }
 
 void pumpCutoff(void*) {
     portENTER_CRITICAL(&pumpLock);
     const unsigned long now = millis();
-    if (activePump && (now - pumpStart >= PUMP_LIMIT_MS ||
+    if (activePump && (now - pumpStart >= MAX_RUN_TIME ||
                       (remotePump && now - lastCloudContact >= REMOTE_LINK_LIMIT_MS))) {
         relaysOff();
         timedOut = true;
@@ -92,14 +108,14 @@ bool pumpAction(const char* action, bool remote) {
         if (strcmp(action, "start") == 0) pump = state.selected;
         else if (strcmp(action, "start_1") == 0) pump = 1;
         else if (strcmp(action, "start_2") == 0) pump = 2;
-        accepted = pump && pumpTimerReady && !timedOut;
+        accepted = pump && pumpTimerReady && !timedOut && !connectionChanged;
         if (accepted) {
             relaysOff();
             state.selected = pump;
             activePump = pump;
             pumpStart = millis();
             remotePump = remote;
-            gpio_set_level(RELAYS[activePump - 1], !RELAY_ACTIVE_LOW);
+            gpio_set_level(RELAYS[activePump - 1], RELAY_ON);
         }
     }
     if (accepted) ++state.revision;
@@ -107,44 +123,18 @@ bool pumpAction(const char* action, bool remote) {
     return accepted;
 }
 
-char scanKeys() {
-    char found = 0;
-    char stop = 0;
-    uint8_t pressed = 0;
-    for (uint8_t row = 0; row < 4; ++row) {
-        pinMode(ROW_PINS[row], OUTPUT);
-        digitalWrite(ROW_PINS[row], LOW);
-        delayMicroseconds(4);
-        for (uint8_t column = 0; column < 4; ++column) {
-            if (digitalRead(COL_PINS[column]) == LOW) {
-                found = KEYS[row][column];
-                if (found == '#' || found == '0') stop = found;
-                ++pressed;
-            }
-        }
-        pinMode(ROW_PINS[row], INPUT);
-    }
-    return stop ? stop : pressed == 1 ? found : pressed ? '?' : 0;
-}
-
 char pressedKey() {
-    static char candidate = 0, held = 0;
-    static bool waitForRelease = false;
-    static unsigned long changedAt = 0;
-    const char key = scanKeys();
-    if (key != candidate) {
-        candidate = key;
-        changedAt = millis();
+    if (!keypad.getKeys()) return NO_KEY;
+    char found = 0;
+    uint8_t held = 0;
+    for (const Key& key : keypad.key) {
+        if (key.kstate == PRESSED || key.kstate == HOLD) ++held;
+        if (key.stateChanged && key.kstate == PRESSED) {
+            if (key.kchar == '#' || key.kchar == '0') return key.kchar;
+            found = key.kchar;
+        }
     }
-    if (candidate == held || millis() - changedAt < 30) return 0;
-    held = candidate;
-    if (!held) waitForRelease = false;
-    if (held == '#' || held == '0') {
-        waitForRelease = true;
-        return held;
-    }
-    if (waitForRelease || held == '?') return 0;
-    return held;
+    return held == 1 ? found : NO_KEY;
 }
 
 void handleKey(char key) {
@@ -350,6 +340,8 @@ String loadDeviceKey(String& machine) {
 }
 
 void networkTask(void*) {
+    WiFi.onEvent([](WiFiEvent_t) { stopForConnectionChange(); }, ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+    WiFi.onEvent([](WiFiEvent_t) { stopForConnectionChange(); }, ARDUINO_EVENT_WIFI_STA_GOT_IP);
     WiFi.mode(WIFI_STA);
     WiFi.setMinSecurity(WIFI_AUTH_OPEN);
     String machine = "MT-001";
@@ -373,6 +365,7 @@ void networkTask(void*) {
         if (Serial.available()) {
             const char key = Serial.read();
             if (key == 'w' || key == 'W') {
+                stopForConnectionChange();
                 configureWiFi(machine, true);
                 base = String(SERVER) + "/api/device/controllers/" + machine;
                 WiFi.setAutoReconnect(true);
@@ -450,13 +443,12 @@ void networkTask(void*) {
 
 void setup() {
     for (gpio_num_t pin : RELAYS) {
-        gpio_set_level(pin, RELAY_ACTIVE_LOW);
+        gpio_set_level(pin, RELAY_OFF);
         gpio_set_direction(pin, GPIO_MODE_OUTPUT);
     }
     state.enabled = true;
     Serial.begin(115200);
-    for (uint8_t pin : ROW_PINS) pinMode(pin, INPUT);
-    for (uint8_t pin : COL_PINS) pinMode(pin, INPUT_PULLUP);
+    keypad.setDebounceTime(50);
     Wire.begin(21, 22);
     Wire.setTimeOut(10);
     Wire.beginTransmission(LCD_ADDRESS);
@@ -493,9 +485,10 @@ void loop() {
     portENTER_CRITICAL(&pumpLock);
     state.running = activePump;
     const bool cutoff = timedOut;
-    if (cutoff) {
+    if (cutoff || connectionChanged) {
         ++state.revision;
         timedOut = false;
+        connectionChanged = false;
     }
     portEXIT_CRITICAL(&pumpLock);
     if (cutoff) showNotice("Pump time limit");

@@ -57,21 +57,24 @@ Both boards announce their connection through the same machine-ID heartbeat. The
 
 ## Main ESP32 and ESP32-CAM Wi-Fi setup
 
-Use a classic ESP32-WROOM-32 DevKit with the Arduino ESP32 core, ArduinoJson 7, WiFiManager, and LiquidCrystal_I2C. The defaults are an I²C LCD at address `0x27` with 16 columns and 2 rows, and an active-low relay module. Check the module labels and change these settings in the sketch if needed.
+Use a classic ESP32 development board with the Arduino ESP32 core, ArduinoJson 7, Keypad, WiFiManager, and LiquidCrystal_I2C. The firmware uses a 16×2 I²C LCD at `0x27` and active-high relay inputs.
 
 | Component | Connection |
 | --- | --- |
-| Keypad R1–R4 | Main GPIO 13, 14, 18, 19 |
-| Keypad C1–C4 | Main GPIO 23, 25, 26, 27 |
-| LCD SDA / SCL | Main GPIO 21 / 22 |
-| Relay IN1 / IN2 | Main GPIO 32 / 33 through 3.3 V-compatible inputs |
+| Keypad ribbon pins 1–4 | GPIO 13, 14, 26, 4 |
+| Keypad ribbon pins 5–8 | GPIO 18, 19, 23, 25 |
+| LCD SDA / SCL | GPIO 21 / 22 |
+| LCD VCC / GND | Rated 5 V supply / ground |
+| Relay IN1 / IN2 | GPIO 32 / 33 through 3.3 V-compatible inputs |
+| Relay VCC / GND | Rated 5 V supply / ground |
+| Future buzzer signal | GPIO 27, reserved |
 
-The keypad ribbon order varies by model. Use the LCD and relay module's rated supplies. For an LCD backpack with pull-ups to 5 V, put a bidirectional level shifter on SDA and SCL. Connect each low-voltage DC pump to its own normally open relay channel and a suitably rated pump supply. Confirm the relay's motor load rating and add protection suitable for the pump. Check with the pumps disconnected that the outputs stay off during reset and that only the selected channel energizes. The relay input circuit should hold both channels off while the controller GPIO pins are high impedance.
+The keypad map matches the tested ribbon wiring and uses 50 ms debounce. GPIO 16 and 17 are unused. For an LCD backpack with pull-ups to 5 V, put a bidirectional level shifter on SDA and SCL. Connect each low-voltage DC pump to its own normally open relay channel and a suitably rated pump supply. Confirm the relay's motor load rating and add protection suitable for the pump. Check with the pumps disconnected that the outputs stay off during reset and that only the selected channel energizes. Use suitable hardware pull-downs or a relay driver that holds both active-high inputs low while the ESP32 GPIO pins are high impedance.
 
 1. Compile and upload `firmware/MainController` to the main board as `esp32:esp32:esp32`. Upload `firmware/MicrotrapDigital` to the camera as `esp32:esp32:esp32cam`.
 2. Configure each board in its own WiFiManager portal. Join **Microtrap-Setup** for the main controller and **Microtrap-Digital** for the camera. Both hotspots use **12345678**. Open `http://192.168.4.1` in each portal and enter the 2.4 GHz network and the same machine ID on both boards. Send **W** in either board's Serial Monitor at 115200 baud to reopen setup.
 3. Both boards appear under **Connected devices** after Wi-Fi setup. For optional web pump control, send **P** in the main board's Serial Monitor, open the **Pair controller** link, and confirm it while signed in. The link expires after ten minutes.
-4. Use **Start pump 1**, **Start pump 2**, or **Stop pumps** under the dashboard's **Pump controls**. On the keypad, **1** and **2** select a pump, **\*** starts it, and **#** or **0** stops pumping. The firmware limits each run to 30 seconds and stops a web-started pump after 8 seconds without server contact.
+4. Use **Start pump 1**, **Start pump 2**, or **Stop pumps** under the dashboard's **Pump controls**. On the keypad, **1** and **2** select a pump, **\*** starts it, and **#** or **0** stops pumping. The firmware keeps one pump active at a time, limits each run to 10 seconds, and turns both outputs off on Wi-Fi disconnect and reconnect. A web-started pump also stops after 8 seconds without server contact.
 5. **C** requests a capture independently of pumping. **5** turns the camera flashlight on and **6** turns it off. These keypad commands require both boards online in Render. To attach keypad captures to a water test, select the test on the Live Camera page and choose **Use selected water test on keypad**. The LCD displays the screening result from the evaluated detector when available. **None detected** refers to the screened image.
 
 ## ESP32-CAM setup and hardware check
