@@ -176,10 +176,10 @@ def report_form(sample_id):
                                         .where(Photograph.sample_id == sample_id)
                                         .order_by(Photograph.received_at, Photograph.id)).all()
                 photos = [(p.received_at, p.width, p.height, p.jpeg) for p, _, _ in photo_rows]
-                screenings = {number: (result.model_version, result.threshold, json.loads(result.detections))
+                screenings = {number: json.loads(result.detections)
                               for number, (_, result, _) in enumerate(photo_rows, 1)
                               if result and result.status == "completed"}
-                capture_details = {number: (lab.image, lab.observations)
+                capture_details = {number: lab.image
                                    for number, (_, _, lab) in enumerate(photo_rows, 1)
                                    if lab and lab.status == "completed"}
         else:
@@ -196,7 +196,7 @@ def report_form(sample_id):
         report_id = "RPT-" + uuid4().hex.upper()
         now = time.time()
         annotations = {number: annotated_jpeg(photos[number - 1][3], detections)
-                       for number, (_, _, detections) in screenings.items() if detections}
+                       for number, detections in screenings.items() if detections}
         pdf = build_pdf(report_id, now, test, narrative, photos, screenings, annotations, capture_details)
         with database() as db:
             db.add(Report(id=report_id, sample_id=sample_id, created_at=now, pdf=pdf, **narrative))

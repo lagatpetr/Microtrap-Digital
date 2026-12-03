@@ -7,7 +7,7 @@
 {% endblock %}
 {% block content %}
 <div class="page-heading">
-    <div><h1>Capture lab report</h1><p>{{ photo.machine_id }} · <time datetime="{{ photo.received_at|iso_timestamp }}"></time></p></div>
+    <div><h1>Water Sample Screening Report</h1><p>{{ photo.machine_id }} · <time datetime="{{ photo.received_at|iso_timestamp }}"></time></p></div>
     <div class="actions">
         {% if photo.sample_id %}<a href="{{ url_for('research.test_detail', sample_id=photo.sample_id) }}">Water test</a>{% endif %}
         {% if result.status == 'completed' %}
@@ -22,16 +22,13 @@
     </figure></section>
     <section class="card"><h2>Digitally enlarged crop</h2><figure class="analysis-photo">
         <img src="{{ url_for('lab.report', photo_id=photo.id, file='image') }}" alt="Digitally enlarged crop of the original photo">
+        <figcaption>Digitally enlarged from the original. Physical scale uncalibrated.</figcaption>
     </figure></section>
 </div>
-<section class="card spaced">
-    <h2>Claude visual observations</h2>
-    <p>{{ result.observations }}</p><p>Model {{ result.model }}. The physical scale is uncalibrated. These observations cannot establish polymer composition or water safety.</p>
-</section>
 {% else %}
 <section class="card">
     {% if result.status == 'failed' %}
-    <h2>Lab report unavailable</h2><p>{{ result.message }}</p>
+    <h2>Lab report unavailable</h2><p>The enlarged image could not be prepared.</p>
     {% if enabled %}
     <form method="post" action="{{ url_for('lab.retry', photo_id=photo.id) }}" class="form-actions">
         <input type="hidden" name="csrf" value="{{ csrf_token() }}">
@@ -39,7 +36,7 @@
     </form>
     {% endif %}
     {% elif not enabled %}
-    <h2>Lab report queued</h2><p>Waiting for the Anthropic API key to be configured.</p>
+    <h2>Lab report queued</h2><p>Automatic image processing is currently unavailable.</p>
     {% else %}
     <h2>{{ 'Preparing lab report' if result.status == 'processing' else 'Lab report queued' }}</h2>
     <p>This page updates automatically when the report is ready.</p>

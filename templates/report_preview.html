@@ -2,7 +2,7 @@
 {% block title %}Report Preview{% endblock %}
 {% block content %}
 <div class="page-heading">
-    <div><h1>Screening report</h1><p class="identifier">{{ report_id }}</p></div>
+    <div><h1>Water Sample Screening Report</h1><p class="identifier">{{ report_id }}</p></div>
     <div class="actions">
         <a class="button secondary" href="{{ url_for('research.report_form', sample_id=sample_id) }}">Regenerate</a>
         <a class="button secondary" href="{{ url_for('research.read_report', report_id=report_id, file='view') }}" target="_blank" rel="noopener">Open to print</a>

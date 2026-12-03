@@ -4,28 +4,30 @@ from datetime import datetime, timezone
 from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_LEFT
+from reportlab.lib.enums import TA_RIGHT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.platypus import Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
-NAVY = colors.HexColor("#0B141C")
-TEAL = colors.HexColor("#0D766D")
-PALE = colors.HexColor("#EAF5F3")
-LINE = colors.HexColor("#D5E2E0")
-MUTED = colors.HexColor("#40545A")
-MARGIN = 46
+NAVY = colors.HexColor("#112333")
+TEAL = colors.HexColor("#007F79")
+PALE = colors.HexColor("#EDF4F3")
+LINE = colors.HexColor("#E4E9EA")
+MUTED = colors.HexColor("#526777")
+MARGIN = 32
 WIDTH = A4[0] - MARGIN * 2 - 12
 
 STYLES = {
-    "title": ParagraphStyle("title", fontName="Helvetica-Bold", fontSize=22, leading=26,
-                            textColor=NAVY, spaceAfter=14),
-    "section": ParagraphStyle("section", fontName="Helvetica-Bold", fontSize=12, leading=16,
-                              textColor=TEAL, spaceBefore=16, spaceAfter=6, keepWithNext=True),
-    "body": ParagraphStyle("body", fontName="Helvetica", fontSize=9.5, leading=14,
-                           textColor=NAVY, alignment=TA_LEFT, spaceAfter=5),
+    "title": ParagraphStyle("title", fontName="Helvetica-Bold", fontSize=19, leading=23,
+                            textColor=NAVY, spaceAfter=10, keepWithNext=True),
+    "section": ParagraphStyle("section", fontName="Helvetica-Bold", fontSize=10, leading=13,
+                              textColor=TEAL, spaceBefore=14, spaceAfter=7, keepWithNext=True),
+    "body": ParagraphStyle("body", fontName="Helvetica", fontSize=9, leading=12, textColor=NAVY),
     "small": ParagraphStyle("small", fontName="Helvetica", fontSize=8, leading=11, textColor=MUTED),
     "label": ParagraphStyle("label", fontName="Helvetica-Bold", fontSize=9, leading=12, textColor=NAVY),
+    "metric": ParagraphStyle("metric", fontName="Helvetica-Bold", fontSize=21, leading=25, textColor=TEAL),
+    "count": ParagraphStyle("count", fontName="Helvetica", fontSize=9, leading=12,
+                            textColor=NAVY, alignment=TA_RIGHT),
 }
 
 
@@ -45,7 +47,7 @@ def default_narrative(screened=False):
 
 
 def text(value, style="body"):
-    safe = escape(str(value or "Not recorded")).replace("\n", "<br/>")
+    safe = escape(str("Not recorded" if value in (None, "") else value)).replace("\n", "<br/>")
     return Paragraph(safe, STYLES[style])
 
 
@@ -53,113 +55,120 @@ def utc(value):
     return datetime.fromtimestamp(value, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
 
 
-def details(rows):
-    table = Table([[text(label, "label"), text(value)] for label, value in rows],
-                  colWidths=[WIDTH * .31, WIDTH * .69], hAlign="LEFT")
+def report_pdf(reference, story):
+    def page(canvas, document):
+        width, height = A4
+        left = MARGIN + 6
+        right = width - left
+        top = height - 24
+        canvas.saveState()
+        canvas.setFillColor(TEAL)
+        canvas.roundRect(left, top - 30, 30, 30, 6, stroke=0, fill=1)
+        canvas.setStrokeColor(colors.white)
+        canvas.setLineWidth(1.4)
+        drop = canvas.beginPath()
+        x, y = left + 15, top - 24
+        drop.moveTo(x, y + 19)
+        drop.curveTo(x - 3, y + 14, x - 8, y + 8, x - 8, y + 4)
+        drop.curveTo(x - 8, y - 6, x + 8, y - 6, x + 8, y + 4)
+        drop.curveTo(x + 8, y + 8, x + 3, y + 14, x, y + 19)
+        drop.close()
+        canvas.drawPath(drop)
+        canvas.setFillColor(colors.white)
+        canvas.circle(x - 2, y + 4, 1.3, stroke=0, fill=1)
+        canvas.circle(x + 2, y + 1, 1, stroke=0, fill=1)
+        canvas.setFillColor(TEAL)
+        canvas.setFont("Helvetica-Bold", 13)
+        canvas.drawString(left + 37, top - 12, "MICROTRAP DIGITAL")
+        canvas.setFillColor(MUTED)
+        canvas.setFont("Helvetica", 8)
+        canvas.drawString(left + 37, top - 26, "Environmental Research & Imaging")
+        canvas.drawRightString(right, top - 17, reference)
+        canvas.setStrokeColor(TEAL)
+        canvas.setLineWidth(1.8)
+        canvas.line(left, top - 40, right, top - 40)
+        canvas.setStrokeColor(LINE)
+        canvas.setLineWidth(.55)
+        canvas.line(left, 35, right, 35)
+        canvas.drawRightString(right, 23, f"Page {document.page}")
+        canvas.restoreState()
+
+    output = io.BytesIO()
+    doc = SimpleDocTemplate(output, pagesize=A4, title="Water Sample Screening Report",
+                            author="Microtrap Digital", leftMargin=MARGIN, rightMargin=MARGIN,
+                            topMargin=72, bottomMargin=42)
+    doc.build(story, onFirstPage=page, onLaterPages=page)
+    return output.getvalue()
+
+
+def ruled_table(cells, widths, header=False):
+    table = Table(cells, colWidths=widths, hAlign="LEFT", repeatRows=int(header))
     table.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (0, -1), PALE),
-        ("LINEBELOW", (0, 0), (-1, -1), .35, LINE),
+        ("LINEBELOW", (0, 0), (-1, -2), .4, LINE),
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("LEFTPADDING", (0, 0), (-1, -1), 9),
-        ("TOPPADDING", (0, 0), (-1, -1), 5),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ("LEFTPADDING", (0, 0), (-1, -1), 0),
+        ("RIGHTPADDING", (0, 0), (0, -1), 10),
+        ("RIGHTPADDING", (1, 0), (-1, -1), 0),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
     ]))
     return table
 
 
-def build_pdf(reference, generated_at, test, narrative, photos, screenings=None, annotations=None,
-              capture_details=None):
-    screenings = screenings or {}
-    annotations = annotations or {}
-    capture_details = capture_details or {}
-    output = io.BytesIO()
-    title = "Microtrap Digital — Water Sample Screening Report"
-    doc = SimpleDocTemplate(output, pagesize=A4, title=title, author="Microtrap Digital",
-                            leftMargin=MARGIN, rightMargin=MARGIN, topMargin=56, bottomMargin=54)
+def details(rows):
+    return ruled_table([[text(label, "small"), text(value)] for label, value in rows],
+                       [WIDTH * .48, WIDTH * .52])
 
-    def footer(canvas, document):
-        width, height = A4
-        canvas.setStrokeColor(TEAL)
-        canvas.setLineWidth(1.6)
-        canvas.line(MARGIN, height - 37, width - MARGIN, height - 37)
-        canvas.setStrokeColor(LINE)
-        canvas.setLineWidth(.6)
-        canvas.line(MARGIN, 41, width - MARGIN, 41)
-        canvas.setFont("Helvetica", 8)
-        canvas.setFillColor(MUTED)
-        canvas.drawString(MARGIN, 28, reference)
-        canvas.drawRightString(width - MARGIN, 28, f"Page {document.page}")
 
-    story = [
-        text(title, "title"),
-        details([("Report reference", reference), ("Sample ID", test.id),
-                 ("Generated", utc(generated_at))]),
-        text("Sample information", "section"),
-        details([("Institution or client", test.institution), ("Water test title", test.title),
-                 ("Water source", test.water_source), ("Collection location", test.location),
-                 ("Collection date", test.collection_date), ("Test date", test.test_date),
-                 ("Sample volume", f"{test.volume} mL"), ("Filter pore size", f"{test.pore_size} µm"),
-                 ("Machine ID", test.machine_id), ("Researcher", test.researcher)]),
-        text("Methodology", "section"), text(narrative["methodology"]),
-        text("Screening findings", "section"),
+def sample_details(test):
+    return [
+        ("Institution", test.institution), ("Water test", test.title),
+        ("Water source", test.water_source), ("Collection point", test.location),
+        ("Sample volume", f"{test.volume} mL" if test.volume else None),
+        ("Sample reference", test.id), ("Equipment", f"Microtrap {test.machine_id}"),
     ]
-    if screenings:
-        story.append(text("Counts are per photograph. Views of the same membrane may overlap."))
-        rows = []
-        for number in range(1, len(photos) + 1):
-            if number not in screenings:
-                rows.append((f"Figure {number}", "Screening unavailable"))
-                continue
-            version, threshold, detections = screenings[number]
-            counts = Counter(item["label"] for item in detections)
-            categories = ", ".join(f"{label} {count}" for label, count in sorted(counts.items()))
-            description = f"{len(detections)} suspected particles · {version} · threshold {threshold:.0%}"
-            rows.append((f"Figure {number}", f"{description}\n{categories}" if categories else description))
-        story.append(details(rows))
+
+
+def metric_cards(particle_label, particles, categories):
+    gap = 7
+    cards = Table([[[text(particle_label, "small"), text(particles, "metric")], "",
+                    [text("Particle categories", "small"), text(categories, "metric")]]],
+                  colWidths=[(WIDTH - gap) / 2, gap, (WIDTH - gap) / 2], hAlign="LEFT")
+    cards.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (0, 0), PALE),
+        ("BACKGROUND", (2, 0), (2, 0), PALE),
+        ("LEFTPADDING", (0, 0), (-1, -1), 10),
+        ("LEFTPADDING", (1, 0), (1, 0), 0),
+        ("RIGHTPADDING", (1, 0), (1, 0), 0),
+        ("TOPPADDING", (0, 0), (-1, -1), 8),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+    ]))
+    return cards
+
+
+def screening_findings(screenings, photo_count):
+    counts = Counter(detection["label"] for detections in screenings.values() for detection in detections)
+    multiple = photo_count > 1
+    cards = metric_cards("Suspected detections across photos" if multiple else "Suspected particles",
+                         sum(counts.values()) if screenings else "—",
+                         len(counts) if screenings else "—")
+    if not screenings:
+        return [cards, Spacer(1, 5), text("No completed particle screening.", "small")]
+
+    findings = [cards, Spacer(1, 5)]
+    if multiple:
+        findings.extend([text(f"{len(screenings)} of {photo_count} photographs screened. "
+                              "Views may overlap, so a particle can be counted more than once.", "small"),
+                         Spacer(1, 5)])
+    if counts:
+        rows = [[text("Particle category", "label"), text("Count", "count")]]
+        rows.extend([text(label.replace("_", " ").capitalize()), text(count, "count")]
+                    for label, count in sorted(counts.items(), key=lambda item: (-item[1], item[0])))
+        findings.append(ruled_table(rows, [WIDTH * .8, WIDTH * .2], header=True))
     else:
-        story.append(details([("Total suspected particles", "Unavailable — analysis not performed"),
-                              ("Particle classification", "Category counts and confidence unavailable"),
-                              ("AI model version", "No completed screening")]))
-    story.extend([text("Researcher observations", "section"), text(test.observations)])
-    if not photos:
-        story.extend([text("Photographic evidence", "section"),
-                      text("No photographs are associated with this sample.")])
-    for number, (received_at, width, height, jpeg) in enumerate(photos, 1):
-        scale = min(WIDTH / width, 308 / height)
-        photo = Image(io.BytesIO(jpeg), width=width * scale, height=height * scale)
-        photo.hAlign = "LEFT"
-        caption = f"Figure {number}. Original camera JPEG · {width} × {height} px · Received {utc(received_at)}"
-        figure = [photo, Spacer(1, 5), text(caption, "small"), Spacer(1, 13)]
-        if number == 1:
-            figure.insert(0, text("Photographic evidence", "section"))
-        story.append(KeepTogether(figure))
-        if number in annotations:
-            annotated = Image(io.BytesIO(annotations[number]), width=width * scale, height=height * scale)
-            annotated.hAlign = "LEFT"
-            story.append(KeepTogether([annotated, Spacer(1, 5),
-                                       text(f"Figure {number}. Model overlay of suspected particles", "small"),
-                                       Spacer(1, 13)]))
-        if number in capture_details:
-            image, observation = capture_details[number]
-            story.append(KeepTogether([
-                fitted_image(image, 275), Spacer(1, 5),
-                text(f"Figure {number}. Digitally enlarged crop. Physical scale uncalibrated.", "small"),
-                Spacer(1, 5), text(f"Claude visual observations: {observation}"), Spacer(1, 10),
-            ]))
-    story.extend([
-        text("Interpretation", "section"), text(narrative["interpretation"]),
-        text("Recommendations", "section"), text(narrative["recommendations"]),
-        text("Limitations", "section"),
-        text("Optical screening can identify suspected microplastic particles. Confirmation of polymer "
-             "composition requires laboratory methods such as FTIR or Raman spectroscopy. Results from "
-             "optical screening alone cannot determine whether water is suitable for drinking."),
-        KeepTogether([text("Approval", "section"), details([("Prepared by", test.researcher),
-                               ("Reviewed by", narrative["reviewed_by"] or "Pending review"),
-                               ("Prepared by signature", "________________________________"),
-                               ("Reviewed by signature", "________________________________")])]),
-    ])
-    doc.build(story, onFirstPage=footer, onLaterPages=footer)
-    return output.getvalue()
+        findings.append(text("No suspected particles detected in the screened photographs.", "small"))
+    return findings
 
 
 def fitted_image(data, max_height):
@@ -171,26 +180,70 @@ def fitted_image(data, max_height):
     return figure
 
 
-def build_capture_pdf(photo, detail, observations, model, completed_at):
-    output = io.BytesIO()
-    title = "Microtrap Digital — Capture Lab Report"
-    doc = SimpleDocTemplate(output, pagesize=A4, title=title, author="Microtrap Digital",
-                            leftMargin=MARGIN, rightMargin=MARGIN, topMargin=44, bottomMargin=44)
+def evidence_image(data, caption, max_height, heading=None):
+    figure = [fitted_image(data, max_height), Spacer(1, 4), text(caption, "small"), Spacer(1, 9)]
+    if heading:
+        figure.insert(0, text(heading, "section"))
+    return KeepTogether(figure)
+
+
+def build_pdf(reference, generated_at, test, narrative, photos, screenings=None, annotations=None,
+              capture_details=None):
+    annotations = annotations or {}
+    capture_details = capture_details or {}
     story = [
-        text(title, "title"),
-        details([("Capture ID", photo.id), ("Machine ID", photo.machine_id),
-                 ("Sample ID", photo.sample_id or "No associated water test"),
-                 ("Captured", utc(photo.received_at)), ("Generated", utc(completed_at))]),
-        text("Original camera photograph", "section"),
-        text(f"{photo.width} × {photo.height} pixels", "small"),
-        fitted_image(photo.jpeg, 170),
-        text("Enlarged image detail", "section"),
-        text("Digitally cropped and enlarged from the original. Physical scale uncalibrated.", "small"),
-        fitted_image(detail, 205),
-        text("Claude visual observations", "section"),
-        text(observations),
-        text(f"Model {model}. Optical observations alone cannot establish material composition, "
-             "microplastic counts, particle size, or water safety.", "small"),
+        text("Water Sample Screening Report", "title"),
+        text("01 / SAMPLE INFORMATION", "section"),
+        details(sample_details(test)),
+        text("02 / SCREENING FINDINGS", "section"),
+        *screening_findings(screenings or {}, len(photos)),
     ]
-    doc.build(story)
-    return output.getvalue()
+    if not photos:
+        story.extend([text("03 / PHOTOGRAPHIC EVIDENCE", "section"),
+                      text("No photographs are associated with this sample.")])
+    for number, (received_at, width, height, jpeg) in enumerate(photos, 1):
+        caption = f"Figure {number}. Original camera JPEG · {width} × {height} px · Received {utc(received_at)}"
+        story.append(evidence_image(jpeg, caption, 260,
+                                    "03 / PHOTOGRAPHIC EVIDENCE" if number == 1 else None))
+        if number in annotations:
+            story.append(evidence_image(annotations[number],
+                                        f"Figure {number}. Screening overlay of suspected particles.", 245))
+        if number in capture_details:
+            story.append(evidence_image(capture_details[number], f"Figure {number}. Digitally enlarged "
+                                        "crop of the original. Physical scale uncalibrated.", 240))
+
+    story.extend([
+        text("04 / TEST RECORD", "section"),
+        details([("Collection date", test.collection_date), ("Test date", test.test_date),
+                 ("Filter pore size", f"{test.pore_size} µm" if test.pore_size else None),
+                 ("Researcher", test.researcher), ("Report generated", utc(generated_at))]),
+        text("Methodology", "section"), text(narrative["methodology"]),
+        text("Researcher observations", "section"), text(test.observations),
+        text("Interpretation", "section"), text(narrative["interpretation"]),
+        text("Recommendations", "section"), text(narrative["recommendations"]),
+        text("Limitations", "section"),
+        text("Confirm polymer composition using laboratory methods such as FTIR or Raman spectroscopy. "
+             "Optical screening alone cannot determine whether water is suitable for drinking."),
+        KeepTogether([text("Approval", "section"), details([("Prepared by", test.researcher),
+                               ("Reviewed by", narrative["reviewed_by"] or "Pending review"),
+                               ("Prepared by signature", "________________________________"),
+                               ("Reviewed by signature", "________________________________")])]),
+    ])
+    return report_pdf(reference, story)
+
+
+def build_capture_pdf(photo, detail, test=None, detections=None):
+    sample = sample_details(test) if test else [
+        ("Sample reference", "No associated water test"), ("Equipment", f"Microtrap {photo.machine_id}"),
+    ]
+    return report_pdf(photo.id, [
+        text("Water Sample Screening Report", "title"),
+        text("01 / SAMPLE INFORMATION", "section"),
+        details([*sample, ("Received", utc(photo.received_at))]),
+        text("02 / SCREENING FINDINGS", "section"),
+        *screening_findings({1: detections} if detections is not None else {}, 1),
+        evidence_image(photo.jpeg, f"Original camera photograph · {photo.width} × {photo.height} px",
+                       260, "03 / PHOTOGRAPHIC EVIDENCE"),
+        evidence_image(detail, "Digitally enlarged crop of the original. Physical scale uncalibrated.", 230),
+        text("Confirm polymer composition with laboratory testing.", "small"),
+    ])

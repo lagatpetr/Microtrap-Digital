@@ -15,7 +15,6 @@ from sqlalchemy import and_, select, update
 from sqlalchemy.exc import OperationalError
 
 from models import CaptureLabReport, Photograph, database
-from report_generator import build_capture_pdf
 
 logger = logging.getLogger(__name__)
 LEASE_SECONDS = 180
@@ -186,7 +185,6 @@ def process_one(key, model):
         observation, position = summarize(read_observations(key, model, photo.jpeg))
         image = lab_image(photo.jpeg, position)
         completed_at = time()
-        pdf = build_capture_pdf(photo, image, observation, model, completed_at)
     except ClaudeError as error:
         retry = error.retry and attempts < MAX_ATTEMPTS
         finish(photo.id, ticket, status="queued" if retry else "failed",
@@ -196,7 +194,7 @@ def process_one(key, model):
         finish(photo.id, ticket, status="failed", message="The lab report could not be generated.")
     else:
         finish(photo.id, ticket, status="completed", completed_at=completed_at,
-               model=model, observations=observation, image=image, pdf=pdf, message=None)
+               model=model, observations=observation, image=image, message=None)
     return True
 
 

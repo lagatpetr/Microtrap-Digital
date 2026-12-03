@@ -467,11 +467,17 @@ class CameraResearchWorkflow(unittest.TestCase):
             claude.assert_called_once_with("test-key", "claude-fixture", self.evidence_bytes)
         page = self.client.get(url)
         self.assertIn(b"Digitally enlarged crop", page.data)
-        self.assertIn(b"could not be identified", page.data)
+        self.assertIn(b"Water Sample Screening Report", page.data)
+        self.assertNotIn(b"Claude", page.data)
+        self.assertNotIn(b"claude-fixture", page.data)
+        self.assertNotIn(b"could not be identified", page.data)
         self.assertEqual(self.client.get(f"/photographs/{photo}").data, self.evidence_bytes)
         self.assertEqual(self.client.get(url + "?file=image").mimetype, "image/jpeg")
+        with self.app.app_context(), database() as db:
+            db.get(CaptureLabReport, photo).pdf = b"legacy PDF snapshot"
         pdf = self.client.get(url + "?file=pdf")
         self.assertEqual(pdf.mimetype, "application/pdf")
+        self.assertTrue(pdf.data.startswith(b"%PDF-"))
         self.assertGreaterEqual(len(re.findall(rb"/Subtype\s*/Image\b", pdf.data)), 2)
         self.assertEqual(self.board.get(url + "?file=pdf").status_code, 302)
         technician = self.app.test_client()
